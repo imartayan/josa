@@ -1,0 +1,18 @@
+# Changelog
+
+All notable changes to Josa are documented in this file.
+
+## [Unreleased]
+
+## [1.0.0] - 2026-12-05
+
+### Added
+- Offline Korean sentence breakdown for Android and the web using Kiwi (`cong` model) and KRDict.
+- Color-coded underlined sentence view (with striped underlines for fused syllables), word-by-word inspector, and secondary KRDict entry details (definitions, Hanja, pronunciation, level stars, clickable examples, and 4-form beginner conjugation tables).
+- Curated short glosses for common particles, endings, and auxiliary verbs.
+- Data-driven multi-word KRDict grammar pattern detection (`-어 주다`, `-고 싶다`, `-을 수 있다`, ...) shown inline per word.
+- Multi-sentence splitting and sentence-by-sentence navigation.
+- Sentence history with stars, starred filter, clear unstarred, whitespace-insensitive deduplication, and shared JSON export/import across Android and web.
+- Offline OS text-to-speech pronunciation (normal and 0.7x speed) for sentences, words, and dictionary entries, plus a Help dialog with voice and PWA setup links.
+- Installable Web PWA with offline service worker caching and `?q=` URL query support.
+- Android text share and "Break down" text-selection integration, Korean (`ko-KR`) system voice input, and optional collapsed offline sentence translation via ML Kit.

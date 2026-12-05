@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "lib": ["ES2022", "DOM"],
+    "noEmit": true,
+    "paths": {
+      "josa-core": ["../core/build/dist/js/productionLibrary/josa-core.d.mts"]
+    }
+  },
+  "include": ["src"]
+}

@@ -1,0 +1,79 @@
+name: Deploy Web to GitHub Pages
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  KIWI_VERSION: v0.25.0
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Build KRDict SQLite database
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/spellcheck-ko/korean-dict-nikl.git "$RUNNER_TEMP/korean-dict-nikl"
+          git -C "$RUNNER_TEMP/korean-dict-nikl" sparse-checkout set krdict
+          python3 prototype/build_db.py \
+            --xml-dir "$RUNNER_TEMP/korean-dict-nikl/krdict" \
+            --out "$RUNNER_TEMP/krdict.db" \
+            --gzip web/public/data/krdict.db.gz
+
+      - name: Fetch Kiwi model
+        run: |
+          mkdir -p web/public/kiwi_model
+          curl -fSL "https://github.com/bab2min/Kiwi/releases/download/${KIWI_VERSION}/kiwi_model_${KIWI_VERSION}_base.tgz" \
+            | tar -xz --strip-components=3 -C web/public/kiwi_model
+
+      - name: Build shared Kotlin/JS core
+        run: ./gradlew :core:jsBrowserProductionLibraryDistribution
+
+      - name: Build web bundle
+        working-directory: web
+        run: |
+          npm ci
+          mkdir -p public/wasm
+          cp node_modules/kiwi-nlp/dist/kiwi-wasm.wasm node_modules/sql.js/dist/sql-wasm.wasm public/wasm/
+          npx tsc --noEmit
+          npm run build
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  KIWI_VERSION: v0.25.0
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s prototype -v
+
+      - name: Fetch Kiwi Android AAR
+        run: |
+          mkdir -p app/libs
+          curl -fSL -o "app/libs/kiwi-android-${KIWI_VERSION}.aar" \
+            "https://github.com/bab2min/Kiwi/releases/download/${KIWI_VERSION}/kiwi-android-${KIWI_VERSION}.aar"
+
+      - name: Test core & Android and build debug APK
+        run: ./gradlew :core:jvmTest :core:jsBrowserProductionLibraryDistribution :app:testDebugUnitTest :app:assembleDebug
+
+      - name: Type-check and build web app
+        working-directory: web
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build

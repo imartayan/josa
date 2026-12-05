@@ -1,0 +1,2 @@
+-keep class kr.pe.bab2min.** { *; }
+-keep class com.google.mlkit.** { *; }

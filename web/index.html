@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#1a4b7c" />
+    <title>Josa 조사 — Korean sentence breakdown</title>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <h1>Josa <span class="ko">조사</span></h1>
+        <span id="status" class="status">Loading…</span>
+      </div>
+      <div class="topbar-actions">
+        <div id="lang-toggle" class="lang-toggle hidden">
+          <button data-lang="en" class="chip active">EN</button>
+          <button data-lang="fr" class="chip">FR</button>
+        </div>
+        <button id="history-btn" class="chip" type="button">History</button>
+        <button id="help-btn" class="chip" type="button" title="Help">?</button>
+      </div>
+    </header>
+
+    <div id="progress-wrap" class="progress-wrap">
+      <div class="progress-bar"><div id="progress-fill" class="progress-fill"></div></div>
+      <div id="progress-text" class="progress-text">Starting worker…</div>
+    </div>
+
+    <main class="layout">
+      <section class="left-pane">
+        <div class="card input-card">
+          <textarea
+            id="sentence-input"
+            rows="3"
+            placeholder="Paste or type a Korean sentence… (Ctrl/Cmd + Enter to break down)"
+          >친구한테 김치찌개를 만들어 줬는데 너무 맛있었어요.</textarea>
+          <div class="input-actions">
+            <details id="examples-menu" class="examples-menu">
+              <summary class="btn secondary">Examples ▾</summary>
+              <div id="samples" class="examples-dropdown"></div>
+            </details>
+            <div class="btn-row">
+              <button id="clear-btn" class="btn secondary" type="button">Clear</button>
+              <button id="analyze-btn" class="btn primary" type="button" disabled>Break down</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="error-box" class="error-box hidden"></div>
+        <div id="sentences-card" class="card sentences-card hidden"></div>
+        <div id="split-bar" class="split-bar hidden"></div>
+        <div id="highlighted-card" class="card highlighted-card hidden"></div>
+      </section>
+
+      <aside class="right-pane">
+        <div id="word-pane"></div>
+        <div id="detail-pane" class="hidden"></div>
+      </aside>
+
+      <a id="papago-bar" class="papago-bar hidden" target="_blank" rel="noopener"></a>
+    </main>
+
+    <dialog id="history-dialog" class="history-dialog">
+      <div class="history-head">
+        <h2 id="history-title">History</h2>
+        <div class="history-controls">
+          <button id="history-starred-btn" class="chip" type="button">☆ Starred</button>
+          <button id="history-export-btn" class="chip" type="button">Export</button>
+          <button id="history-import-btn" class="chip" type="button">Import</button>
+          <button id="history-clear-btn" class="chip" type="button">Clear unstarred</button>
+          <button id="history-close-btn" class="close-btn" type="button" title="Close">✕</button>
+        </div>
+      </div>
+      <div id="history-status" class="history-status hidden"></div>
+      <div id="history-list" class="history-list"></div>
+      <input id="history-import-input" type="file" accept=".json,application/json" class="hidden" />
+    </dialog>
+
+    <dialog id="help-dialog" class="help-dialog">
+      <div class="history-head">
+        <h2>Help</h2>
+        <button id="help-close-btn" class="close-btn" type="button" title="Close">✕</button>
+      </div>
+      <div class="help-body">
+        <div class="help-section">
+          <h3>Offline &amp; install (PWA)</h3>
+          <p>
+            Install this page as a web app (PWA) to launch it offline and keep the cache and history persistent:
+          </p>
+          <p class="help-links">
+            <a href="https://support.google.com/chrome/answer/9658361" target="_blank" rel="noopener">Chrome</a>
+            · <a href="https://support.mozilla.org/en-US/kb/add-website-shortcut-home-screen-android" target="_blank" rel="noopener">Firefox (Android)</a>
+            · <a href="https://support.mozilla.org/en-US/kb/web-apps-firefox-windows" target="_blank" rel="noopener">Firefox (Windows)</a>
+            · <a href="https://support.apple.com/guide/iphone/bookmark-a-website-iph42ab2f3a7/ios" target="_blank" rel="noopener">Safari (iOS)</a>
+            · <a href="https://support.apple.com/en-us/104996" target="_blank" rel="noopener">Safari (macOS)</a>
+          </p>
+          <p class="help-note">
+            After the first load, everything runs locally in your browser without network access.
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Audio (TTS)</h3>
+          <p>
+            Pronunciation uses your system's offline Korean voice. If it sounds robotic or missing,
+            install a Korean voice in your OS settings:
+          </p>
+          <p class="help-links">
+            <a href="https://support.google.com/accessibility/android/answer/6006983" target="_blank" rel="noopener">Android</a>
+            · <a href="https://support.apple.com/guide/iphone/hear-whats-on-the-screen-or-typed-iph96b214f0/ios" target="_blank" rel="noopener">iOS</a>
+            · <a href="https://support.apple.com/guide/mac-help/change-the-voice-your-mac-uses-to-speak-text-mchlp2290/mac" target="_blank" rel="noopener">macOS</a>
+            · <a href="https://support.microsoft.com/en-us/education/learning-accelerators/download-languages-and-voices-for-immersive-reader-read-mode-and-read-aloud" target="_blank" rel="noopener">Windows</a>
+          </p>
+          <p class="help-note">
+            Web audio is disabled on Firefox for macOS due to a Firefox audio bug. Use Chrome or Safari for TTS on macOS.
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Shortcuts</h3>
+          <p>
+            <kbd>Ctrl/Cmd</kbd> + <kbd>Enter</kbd> break down ·
+            <kbd>←</kbd> <kbd>→</kbd> step words ·
+            <kbd>↑</kbd> <kbd>↓</kbd> step entries ·
+            <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> switch sentences ·
+            <kbd>Esc</kbd> close dictionary entry
+          </p>
+        </div>
+
+        <div class="help-section">
+          <h3>Data &amp; source</h3>
+          <p>
+            Powered by <a href="https://github.com/bab2min/Kiwi" target="_blank" rel="noopener">Kiwi</a>
+            and <a href="https://krdict.korean.go.kr" target="_blank" rel="noopener">KRDict</a>.
+            History stays in this browser and exports/imports as JSON compatible with the Android app.
+          </p>
+          <p class="help-note">
+            Source code: <a href="https://github.com/imartayan/josa" target="_blank" rel="noopener">github.com/imartayan/josa</a>
+          </p>
+          <p class="help-note">
+            Dictionary data: National Institute of Korean Language (국립국어원), CC BY-SA 2.0 KR.
+          </p>
+        </div>
+      </div>
+    </dialog>
+
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
