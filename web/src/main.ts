@@ -1,4 +1,4 @@
-import type { EntryDetail, Lang } from './engine';
+import type { DictSummary, EntryDetail, Lang } from './engine';
 import { createSentenceInspector } from './inspector';
 
 interface HistoryItem {
@@ -49,6 +49,10 @@ const historyImportInput = $<HTMLInputElement>('history-import-input');
 const helpBtn = $<HTMLButtonElement>('help-btn');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
+const exampleDialog = $<HTMLDialogElement>('example-dialog');
+const exampleBackBtn = $<HTMLButtonElement>('example-back-btn');
+const exampleCloseBtn = $<HTMLButtonElement>('example-close-btn');
+const exampleMount = $('example-mount');
 
 const initialQuery = new URLSearchParams(window.location.search).get('q')?.trim() || '';
 if (initialQuery) inputEl.value = initialQuery;
@@ -56,12 +60,16 @@ if (initialQuery) inputEl.value = initialQuery;
 let ready = false;
 let lang: Lang = 'en';
 let reqId = 0;
+let pendingExampleReqId = -1;
+let currentExampleSentence = '';
+let exampleStack: string[] = [];
 let sentences: string[] = [];
 let activeSentenceIdx = 0;
 let historyItems: HistoryItem[] = loadHistory();
 let historyStarredOnly = false;
 
 const pendingDetails = new Map<number, (detail: EntryDetail | null) => void>();
+const pendingHanja = new Map<number, (entries: DictSummary[]) => void>();
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -249,6 +257,33 @@ function loadDetail(entryId: number): Promise<EntryDetail | null> {
   });
 }
 
+function findByHanja(char: string): Promise<DictSummary[]> {
+  return new Promise((resolve) => {
+    const id = ++reqId;
+    pendingHanja.set(id, resolve);
+    worker.postMessage({ type: 'hanja', id, char, limit: 15 });
+  });
+}
+
+function openExamplePopup(sentence: string, pushCurrent = false) {
+  const clean = sentence.trim();
+  if (!clean || !ready) return;
+  if (pushCurrent && currentExampleSentence && currentExampleSentence !== clean) {
+    exampleStack.push(currentExampleSentence);
+  } else if (!pushCurrent) {
+    exampleStack = [];
+  }
+  exampleBackBtn.classList.toggle('hidden', exampleStack.length === 0);
+  pendingExampleReqId = ++reqId;
+  worker.postMessage({
+    type: 'analyze',
+    id: pendingExampleReqId,
+    sentence: clean,
+    activeIndex: 0,
+    lang,
+  });
+}
+
 const inspector = createSentenceInspector(mainLayout, {
   slots: {
     sentence: leftPane,
@@ -256,11 +291,18 @@ const inspector = createSentenceInspector(mainLayout, {
     footer: mainLayout,
   },
   loadDetail,
+  findByHanja,
   lang,
-  onExampleClick: (ex) => {
-    inputEl.value = ex;
-    requestAnalyze(ex, false);
-  },
+  onExampleClick: (ex) => openExamplePopup(ex, false),
+  onTtsError: (msg) => showError(msg),
+});
+
+const exampleInspector = createSentenceInspector(exampleMount, {
+  loadDetail,
+  findByHanja,
+  lang,
+  showHint: false,
+  onExampleClick: (ex) => openExamplePopup(ex, true),
   onTtsError: (msg) => showError(msg),
 });
 
@@ -364,6 +406,13 @@ worker.onmessage = (ev: MessageEvent) => {
     if (msg.hasFrench) langToggle.classList.remove('hidden');
     requestAnalyze(inputEl.value, Boolean(initialQuery));
   } else if (msg.type === 'passage' || msg.type === 'analyzed') {
+    if (msg.type === 'analyzed' && msg.id === pendingExampleReqId) {
+      pendingExampleReqId = -1;
+      currentExampleSentence = msg.sentence;
+      exampleInspector.setSentence(msg.sentence, msg.breakdowns);
+      if (!exampleDialog.open) exampleDialog.showModal();
+      return;
+    }
     analyzeBtn.disabled = false;
     if (msg.type === 'passage') {
       sentences = msg.sentences;
@@ -380,11 +429,22 @@ worker.onmessage = (ev: MessageEvent) => {
       pendingDetails.delete(msg.id);
       resolve(msg.detail);
     }
-  } else if (msg.type === 'error') {
-    const resolve = pendingDetails.get(msg.id);
+  } else if (msg.type === 'hanja') {
+    const resolve = pendingHanja.get(msg.id);
     if (resolve) {
+      pendingHanja.delete(msg.id);
+      resolve(msg.entries);
+    }
+  } else if (msg.type === 'error') {
+    const resolveDetail = pendingDetails.get(msg.id);
+    if (resolveDetail) {
       pendingDetails.delete(msg.id);
-      resolve(null);
+      resolveDetail(null);
+    }
+    const resolveHanja = pendingHanja.get(msg.id);
+    if (resolveHanja) {
+      pendingHanja.delete(msg.id);
+      resolveHanja([]);
     }
     analyzeBtn.disabled = !ready;
     showError(msg.message);
@@ -415,6 +475,18 @@ document.addEventListener('click', (e) => {
 document.addEventListener('keydown', (e) => {
   if (document.activeElement === inputEl || historyDialog.open || helpDialog.open) return;
   if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (exampleDialog.open) {
+    if (e.key === 'ArrowRight' && !e.shiftKey) {
+      exampleInspector.stepWord(1);
+    } else if (e.key === 'ArrowLeft' && !e.shiftKey) {
+      exampleInspector.stepWord(-1);
+    } else if (e.key === 'ArrowDown' && e.shiftKey) {
+      if (exampleInspector.stepEntry(1)) e.preventDefault();
+    } else if (e.key === 'ArrowUp' && e.shiftKey) {
+      if (exampleInspector.stepEntry(-1)) e.preventDefault();
+    }
+    return;
+  }
   if (e.key === 'ArrowRight' && !e.shiftKey) {
     inspector.stepWord(1);
   } else if (e.key === 'ArrowLeft' && !e.shiftKey) {
@@ -451,6 +523,7 @@ langToggle.querySelectorAll('button').forEach((btn) => {
     lang = (btn as HTMLButtonElement).dataset.lang === 'fr' ? 'fr' : 'en';
     langToggle.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
     inspector.setLang(lang);
+    exampleInspector.setLang(lang);
     requestAnalyze(inputEl.value, false);
   });
 });
@@ -505,6 +578,30 @@ helpBtn.onclick = () => helpDialog.showModal();
 helpCloseBtn.onclick = () => helpDialog.close();
 helpDialog.addEventListener('click', (e) => {
   if (e.target === helpDialog) helpDialog.close();
+});
+
+exampleBackBtn.onclick = () => {
+  const prev = exampleStack.pop();
+  if (!prev) return;
+  exampleBackBtn.classList.toggle('hidden', exampleStack.length === 0);
+  pendingExampleReqId = ++reqId;
+  worker.postMessage({
+    type: 'analyze',
+    id: pendingExampleReqId,
+    sentence: prev,
+    activeIndex: 0,
+    lang,
+  });
+};
+exampleCloseBtn.onclick = () => exampleDialog.close();
+exampleDialog.addEventListener('click', (e) => {
+  if (e.target === exampleDialog) exampleDialog.close();
+});
+exampleDialog.addEventListener('close', () => {
+  currentExampleSentence = '';
+  exampleStack = [];
+  exampleBackBtn.classList.add('hidden');
+  exampleInspector.clear();
 });
 
 renderSamples();

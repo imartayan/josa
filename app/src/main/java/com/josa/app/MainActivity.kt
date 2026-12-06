@@ -40,6 +40,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -71,7 +72,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -104,6 +104,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.josa.app.data.HistoryItem
 import com.josa.app.data.HistoryStore
 import com.josa.app.data.KiwiEngine
@@ -111,6 +113,7 @@ import com.josa.app.data.KrDictDatabase
 import com.josa.app.data.SentenceTranslator
 import com.josa.core.BreakdownResult
 import com.josa.core.DictDetail
+import com.josa.core.DictRelation
 import com.josa.core.DictSummary
 import com.josa.core.DisplayLang
 import com.josa.core.MappedPiece
@@ -133,6 +136,11 @@ private val SAMPLE_SENTENCES = listOf(
     "주말에 친구를 만났어요. 같이 김치찌개를 먹었는데 정말 맛있었어요. 다음 주에도 또 만나고 싶어요."
 )
 private val SAMPLE_KEYS = SAMPLE_SENTENCES.map(HistoryStore::normKey).toSet()
+
+private sealed interface PopupPage {
+    data class Detail(val detail: DictDetail) : PopupPage
+    data class Example(val sentence: String, val result: BreakdownResult, val wordIdx: Int = 0) : PopupPage
+}
 
 private val JosaColors = lightColorScheme(
     primary = Color(0xFF1A4B7C),
@@ -279,7 +287,7 @@ private fun JosaApp(
     var translationText by remember { mutableStateOf<String?>(null) }
     var translationExpanded by remember { mutableStateOf(false) }
 
-    var activeDetail by remember { mutableStateOf<DictDetail?>(null) }
+    var popupStack by remember { mutableStateOf<List<PopupPage>>(emptyList()) }
     var historyItems by remember { mutableStateOf<List<HistoryItem>>(emptyList()) }
     var showHistory by remember { mutableStateOf(false) }
     var showHelp by remember { mutableStateOf(false) }
@@ -332,11 +340,33 @@ private fun JosaApp(
         }
     }
 
-    fun openEntry(summary: DictSummary) {
+    fun openEntry(summary: DictSummary, push: Boolean = false) {
         scope.launch {
-            activeDetail = withContext(Dispatchers.IO) {
-                dict.loadDetail(summary)
-            }
+            val loaded = withContext(Dispatchers.IO) { dict.loadDetail(summary) }
+            popupStack = if (push) popupStack + PopupPage.Detail(loaded) else listOf(PopupPage.Detail(loaded))
+        }
+    }
+
+    fun pushEntryById(entryId: Long) {
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { dict.loadDetailById(entryId) } ?: return@launch
+            val top = popupStack.lastOrNull()
+            if (top is PopupPage.Detail && top.detail.summary.id == loaded.summary.id) return@launch
+            popupStack = popupStack + PopupPage.Detail(loaded)
+        }
+    }
+
+    fun pushExamplePopup(ex: String) {
+        val clean = ex.trim()
+        if (clean.isEmpty() || !engineReady) return
+        scope.launch {
+            val result = runCatching {
+                withContext(Dispatchers.Default) {
+                    val tokens = kiwi.analyze(clean, topN = 1).firstOrNull()?.tokens.orEmpty()
+                    SentenceBreakdown.analyzeFull(clean, tokens, dict)
+                }
+            }.getOrNull() ?: return@launch
+            popupStack = popupStack + PopupPage.Example(clean, result, 0)
         }
     }
 
@@ -717,7 +747,7 @@ private fun JosaApp(
                         onPrevWord = { if (safeWordIdx > 0) selectedWordIdx = safeWordIdx - 1 },
                         onNextWord = { if (safeWordIdx < currentGroups.lastIndex) selectedWordIdx = safeWordIdx + 1 },
                         onSpeakWord = { speakKorean(activeGroup.surface) },
-                        onTapEntry = ::openEntry
+                        onTapEntry = { openEntry(it, push = false) }
                     )
                 }
             }
@@ -758,30 +788,122 @@ private fun JosaApp(
         }
     }
 
-    activeDetail?.let { detail ->
-        ModalBottomSheet(
-            onDismissRequest = { activeDetail = null }
+    val activePopup = popupStack.lastOrNull()
+    if (activePopup != null) {
+        JosaPopupDialog(
+            onDismissRequest = { popupStack = emptyList() },
+            backgroundColor = if (activePopup is PopupPage.Example) {
+                MaterialTheme.colorScheme.background
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
         ) {
-            EntryDetailSheet(
-                detail = detail,
-                lang = lang,
-                onSpeak = { speakKorean(detail.summary.term) },
-                onSelectExample = { ex ->
-                    activeDetail = null
-                    input = ex
-                    runAnalysis(ex, recordHistory = false)
+            val canGoBack = popupStack.size > 1
+            val onBack = { popupStack = popupStack.dropLast(1) }
+            val onClose = { popupStack = emptyList() }
+            when (activePopup) {
+                is PopupPage.Detail -> {
+                    EntryDetailPopup(
+                        detail = activePopup.detail,
+                        lang = lang,
+                        canGoBack = canGoBack,
+                        onBack = onBack,
+                        onClose = onClose,
+                        onSpeak = { speakKorean(activePopup.detail.summary.term) },
+                        onSelectEntry = ::pushEntryById,
+                        onFindByHanja = { ch ->
+                            withContext(Dispatchers.IO) { dict.findByHanja(ch, 15) }
+                        },
+                        onSelectExample = ::pushExamplePopup
+                    )
                 }
-            )
+                is PopupPage.Example -> {
+                    val exGroups = activePopup.result.words
+                    val exSafeIdx = activePopup.wordIdx.coerceIn(0, (exGroups.size - 1).coerceAtLeast(0))
+                    val updateWordIdx: (Int) -> Unit = { nextIdx ->
+                        popupStack = popupStack.dropLast(1) + activePopup.copy(wordIdx = nextIdx)
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (canGoBack) {
+                                    IconButton(
+                                        onClick = onBack,
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.ArrowBack,
+                                            contentDescription = "Back",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Example breakdown",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            IconButton(
+                                onClick = onClose,
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(Icons.Default.Clear, contentDescription = "Close")
+                            }
+                        }
+                        if (exGroups.isNotEmpty()) {
+                            HighlightedSentenceCard(
+                                sentence = activePopup.sentence,
+                                groups = exGroups,
+                                selectedWordIdx = exSafeIdx,
+                                onSelectWord = updateWordIdx,
+                                onSpeak = { slow -> speakKorean(activePopup.sentence, slow) }
+                            )
+                            val exGroup = exGroups[exSafeIdx]
+                            val exPrefix = "${exGroup.wordPosition}:"
+                            val exPatterns = activePopup.result.patterns.filter { pat ->
+                                pat.pieceKeys.any { it.startsWith(exPrefix) }
+                            }
+                            WordInspectorCard(
+                                group = exGroup,
+                                wordIndex = exSafeIdx,
+                                totalWords = exGroups.size,
+                                patterns = exPatterns,
+                                lang = lang,
+                                onPrevWord = { if (exSafeIdx > 0) updateWordIdx(exSafeIdx - 1) },
+                                onNextWord = { if (exSafeIdx < exGroups.lastIndex) updateWordIdx(exSafeIdx + 1) },
+                                onSpeakWord = { speakKorean(exGroup.surface) },
+                                onTapEntry = { openEntry(it, push = true) }
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 
     if (showHistory) {
-        ModalBottomSheet(
+        JosaPopupDialog(
             onDismissRequest = { showHistory = false }
         ) {
-            HistorySheet(
+            HistoryPopup(
                 items = historyItems,
                 statusMessage = historyMessage,
+                onClose = { showHistory = false },
                 onSelect = { item ->
                     showHistory = false
                     input = item.text
@@ -1477,58 +1599,197 @@ private fun TranslationCard(
     }
 }
 
+private fun isHanjaChar(ch: Char): Boolean =
+    ch in '\u4E00'..'\u9FFF' || ch in '\uF900'..'\uFAFF'
+
+private fun relationLabel(type: String, lang: DisplayLang): String {
+    val pair = when (type) {
+        "유의어" -> "Synonym" to "Synonyme"
+        "반대말", "반의어" -> "Antonym" to "Antonyme"
+        "높임말" -> "Honorific" to "Honorifique"
+        "낮춤말" -> "Humble" to "Humble"
+        "참고어" -> "Related" to "Voir aussi"
+        "관련어" -> "Related" to "Lié"
+        "준말" -> "Short form" to "Forme abrégée"
+        "본말" -> "Full form" to "Forme complète"
+        "큰말" -> "Strong vowel" to "Voyelle forte"
+        "작은말" -> "Light vowel" to "Voyelle légère"
+        "센말" -> "Tense form" to "Forme tendue"
+        "여린말" -> "Soft form" to "Forme douce"
+        else -> return type
+    }
+    return if (lang == DisplayLang.FR) pair.second else pair.first
+}
+
+private fun cleanSenseGloss(raw: String): String {
+    val t = raw.trim()
+    return if (t.isEmpty() || t.equals("(no equivalent expression)", ignoreCase = true) ||
+        t.equals("no equivalent expression", ignoreCase = true)
+    ) {
+        ""
+    } else {
+        raw
+    }
+}
+
 @Composable
-private fun EntryDetailSheet(
+private fun JosaPopupDialog(
+    onDismissRequest: () -> Unit,
+    backgroundColor: Color = MaterialTheme.colorScheme.surface,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismissRequest,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            color = backgroundColor,
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.94f)
+                .heightIn(max = 680.dp)
+        ) {
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EntryDetailPopup(
     detail: DictDetail,
     lang: DisplayLang,
+    canGoBack: Boolean,
+    onBack: () -> Unit,
+    onClose: () -> Unit,
     onSpeak: () -> Unit,
+    onSelectEntry: (Long) -> Unit,
+    onFindByHanja: suspend (Char) -> List<DictSummary>,
     onSelectExample: (String) -> Unit
 ) {
     val s = detail.summary
+    val scope = rememberCoroutineScope()
+    var activeHanja by remember(s.id) { mutableStateOf<Char?>(null) }
+    var hanjaEntries by remember(s.id) { mutableStateOf<List<DictSummary>?>(null) }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 8.dp)
+            .padding(horizontal = 18.dp, vertical = 14.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = s.term + if (s.homonym > 0) " ${s.homonym}" else "",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
-            IconButton(
-                onClick = onSpeak,
-                modifier = Modifier.size(34.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    Icons.AutoMirrored.Filled.VolumeUp,
-                    contentDescription = "Pronounce entry",
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-            if (s.origin.isNotEmpty()) {
-                Spacer(Modifier.width(8.dp))
+                if (canGoBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
                 Text(
-                    text = s.origin,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = s.term + if (s.homonym > 0) " ${s.homonym}" else "",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
                 )
-            }
-            if (s.level > 0) {
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    color = levelColor(s.level),
-                    shape = RoundedCornerShape(4.dp)
+                IconButton(
+                    onClick = onSpeak,
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    Text(
-                        text = s.levelStars(),
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    Icon(
+                        Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Pronounce entry",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
+                if (s.origin.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        s.origin.forEach { ch ->
+                            if (isHanjaChar(ch)) {
+                                val selected = activeHanja == ch
+                                Surface(
+                                    color = if (selected) MaterialTheme.colorScheme.primary else Color(0xFFEEF4FC),
+                                    shape = RoundedCornerShape(5.dp),
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) MaterialTheme.colorScheme.primary else Color(0xFFDBE7F7)
+                                    ),
+                                    modifier = Modifier.clickable {
+                                        if (activeHanja == ch) {
+                                            activeHanja = null
+                                            hanjaEntries = null
+                                        } else {
+                                            activeHanja = ch
+                                            hanjaEntries = null
+                                            scope.launch {
+                                                val found = onFindByHanja(ch).filter { it.id != s.id }
+                                                if (activeHanja == ch) hanjaEntries = found
+                                            }
+                                        }
+                                    }
+                                ) {
+                                    Text(
+                                        text = ch.toString(),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = ch.toString(),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                if (s.level > 0) {
+                    Surface(
+                        color = levelColor(s.level),
+                        shape = RoundedCornerShape(4.dp)
+                    ) {
+                        Text(
+                            text = s.levelStars(),
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    Icons.Default.Clear,
+                    contentDescription = "Close",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
@@ -1553,6 +1814,105 @@ private fun EntryDetailSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+
+        activeHanja?.let { ch ->
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(8.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val list = hanjaEntries
+                        Text(
+                            text = if (list != null) "WORDS WITH $ch (${list.size})" else "WORDS WITH $ch…",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        IconButton(
+                            onClick = {
+                                activeHanja = null
+                                hanjaEntries = null
+                            },
+                            modifier = Modifier.size(24.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.Clear,
+                                contentDescription = "Close Hanja family",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                    val list = hanjaEntries
+                    if (list == null) {
+                        Text(
+                            text = "Loading…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (list.isEmpty()) {
+                        Text(
+                            text = "No other KRDict entries with $ch.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Spacer(Modifier.height(4.dp))
+                        list.forEach { item ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectEntry(item.id) }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = item.term + if (item.homonym > 0) " ${item.homonym}" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (item.origin.isNotEmpty()) {
+                                    Text(
+                                        text = item.origin,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (item.level > 0) {
+                                    Text(
+                                        text = item.levelStars(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = levelColor(item.level)
+                                    )
+                                }
+                                val meaning = cleanSenseGloss(item.shortMeaning(lang))
+                                if (meaning.isNotEmpty()) {
+                                    Text(
+                                        text = meaning,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (detail.conjugations.isNotEmpty()) {
             Spacer(Modifier.height(10.dp))
             Surface(
@@ -1593,7 +1953,7 @@ private fun EntryDetailSheet(
 
         detail.senses.forEachIndexed { idx, sense ->
             val num = if (detail.senses.size > 1) "${idx + 1}. " else ""
-            val gloss = sense.gloss(lang)
+            val gloss = cleanSenseGloss(sense.gloss(lang))
             val defn = sense.defn(lang)
             if (gloss.isNotEmpty() && !s.isGrammar) {
                 Text(
@@ -1624,16 +1984,85 @@ private fun EntryDetailSheet(
                     color = MaterialTheme.colorScheme.primary
                 )
             }
-            sense.examples.forEach { ex ->
-                Spacer(Modifier.height(3.dp))
-                Text(
-                    text = "• $ex",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                    modifier = Modifier.clickable {
-                        onSelectExample(ex.substringBefore(" / ").trim())
+            if (sense.relations.isNotEmpty()) {
+                val grouped = LinkedHashMap<String, MutableList<DictRelation>>()
+                sense.relations.forEach { rel ->
+                    val list = grouped.getOrPut(relationLabel(rel.type, lang)) { mutableListOf() }
+                    if (list.none { it.entryId == rel.entryId }) list.add(rel)
+                }
+                Spacer(Modifier.height(6.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    grouped.forEach { (label, rels) ->
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            itemVerticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            rels.forEach { rel ->
+                                Surface(
+                                    color = Color(0xFFEEF4FC),
+                                    shape = RoundedCornerShape(99.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFDBE7F7)),
+                                    modifier = Modifier.clickable { onSelectEntry(rel.entryId) }
+                                ) {
+                                    Text(
+                                        text = rel.term,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
-                )
+                }
+            }
+            if (sense.examples.isNotEmpty()) {
+                var examplesExpanded by remember(s.id, idx) { mutableStateOf(false) }
+                val exLabel = if (lang == DisplayLang.FR) "Exemples" else "Examples"
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier
+                        .clickable { examplesExpanded = !examplesExpanded }
+                        .padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (examplesExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = "$exLabel (${sense.examples.size})",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (examplesExpanded) {
+                    Spacer(Modifier.height(4.dp))
+                    sense.examples.forEach { ex ->
+                        Text(
+                            text = "• $ex",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onSelectExample(ex.substringBefore(" / ").trim())
+                                }
+                                .padding(start = 8.dp, top = 5.dp, bottom = 5.dp)
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -1643,7 +2072,6 @@ private fun EntryDetailSheet(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Spacer(Modifier.height(24.dp))
     }
 }
 
@@ -1651,9 +2079,10 @@ private val HISTORY_DATE_FMT: DateTimeFormatter =
     DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())
 
 @Composable
-private fun HistorySheet(
+private fun HistoryPopup(
     items: List<HistoryItem>,
     statusMessage: String?,
+    onClose: () -> Unit,
     onSelect: (HistoryItem) -> Unit,
     onToggleStar: (HistoryItem) -> Unit,
     onDelete: (HistoryItem) -> Unit,
@@ -1671,8 +2100,7 @@ private fun HistorySheet(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 24.dp)
+            .padding(16.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1686,7 +2114,7 @@ private fun HistorySheet(
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 FilterChip(
                     selected = starredOnly,
@@ -1701,7 +2129,10 @@ private fun HistorySheet(
                     }
                 )
                 Box {
-                    IconButton(onClick = { menuExpanded = true }) {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(36.dp)
+                    ) {
                         Icon(Icons.Default.MoreVert, contentDescription = "History options")
                     }
                     DropdownMenu(
@@ -1732,6 +2163,17 @@ private fun HistorySheet(
                             }
                         )
                     }
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Clear,
+                        contentDescription = "Close",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

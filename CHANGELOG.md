@@ -6,6 +6,12 @@ All notable changes to Josa are documented in this file.
 
 ### Added
 - Reusable `josa-engine` and `josa-inspector` web library artifacts (`josa-engine.mjs`, `josa-engine.d.ts`, `josa-inspector.mjs`, `josa-inspector.d.ts`, `josa-inspector.css`) with shared same-origin Cache API keys, batch analysis helpers, and a framework-free sentence inspector widget.
+- Related word chips (synonyms, antonyms, honorific/humble forms, and related entries from KRDict `SenseRelation`) and clickable Hanja character families with detail back navigation on both web and Android.
+
+### Changed
+- Open clicked KRDict example sentences in a popup breakdown instead of replacing the current query (web and Android).
+- Fold KRDict example sentences by default per sense (`Examples (N)`) on web and Android.
+- Unified web keyboard shortcuts (`←/→` words, `↑/↓` sentences, `Shift+↑/↓` or `Enter` entries, `Esc` close detail).
 
 ### Fixed
 - Merge same-word `NNG + VV` compound verbs present in KRDict (e.g. `걱정돼` → `걱정되다`).
