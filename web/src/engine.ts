@@ -3,7 +3,7 @@ import initSqlJs, { type Database } from 'sql.js';
 import { JsDictSummary, JsRawToken, analyzeTokens } from 'josa-core';
 
 export const MODEL_CACHE = 'josa-kiwi-v0.25.0';
-export const DB_CACHE = 'josa-krdict-v9';
+export const DB_CACHE = 'josa-krdict-v10';
 export const DB_SCHEMA_VERSION = 1;
 
 export const MODEL_FILES: readonly string[] = [
@@ -61,6 +61,12 @@ export interface Breakdown {
   patterns: MatchedPattern[];
 }
 
+export interface SenseRelation {
+  type: string;
+  term: string;
+  entryId: number;
+}
+
 export interface Sense {
   enGloss: string;
   enDefn: string;
@@ -69,6 +75,7 @@ export interface Sense {
   koDefn: string;
   patterns: string[];
   examples: string[];
+  relations?: SenseRelation[];
 }
 
 export interface EntryDetail {
@@ -153,6 +160,7 @@ export interface Engine {
   analyzeSentence(sentence: string, lang?: Lang, options?: AnalyzeOptions): Breakdown[];
   analyzeSentences(sentences: string[], lang?: Lang, options?: BatchAnalyzeOptions): Breakdown[];
   lookupTerms(terms: string[]): DictSummary[];
+  findByHanja(char: string, limit?: number): DictSummary[];
   normalizeWord(word: string, lang?: Lang): NormalizedWord | null;
   loadDetail(entryId: number): EntryDetail | null;
   loadDetails(entryIds: number[]): Map<number, EntryDetail>;
@@ -271,6 +279,7 @@ interface RawSense {
   ko?: string;
   p?: string[];
   ex?: string[];
+  r?: [string, string, number][];
 }
 
 function rowToDetail(r: unknown[]): EntryDetail {
@@ -294,6 +303,9 @@ function rowToDetail(r: unknown[]): EntryDetail {
       koDefn: s.ko ?? '',
       patterns: s.p ?? [],
       examples: s.ex ?? [],
+      ...(s.r?.length
+        ? { relations: s.r.map(([type, term, entryId]) => ({ type, term, entryId })) }
+        : {}),
     })),
     conjugations: conjRaw ? (JSON.parse(conjRaw) as [string, string][]) : [],
   };
@@ -602,6 +614,35 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     return queryByTerms(terms).map(jsSummaryToPlain);
   }
 
+  function findByHanja(char: string, limit = 15): DictSummary[] {
+    const ch = Array.from(char.trim())[0];
+    if (!ch || limit <= 0) return [];
+    const activeDb = requireDb();
+    const stmt = activeDb.prepare(
+      `SELECT id, term, homonym, pos, unit, level, origin, pron,
+              en_gloss, en_defn, fr_gloss, fr_defn
+       FROM entries
+       WHERE origin LIKE ?
+       ORDER BY level DESC, homonym ASC
+       LIMIT ?`,
+    );
+    const out: DictSummary[] = [];
+    const seen = new Set<string>();
+    try {
+      stmt.bind([`%${ch}%`, limit * 2]);
+      while (stmt.step() && out.length < limit) {
+        const s = jsSummaryToPlain(rowToJsSummary(stmt.get()));
+        const key = `${s.term}#${s.homonym}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(s);
+      }
+    } finally {
+      stmt.free();
+    }
+    return out;
+  }
+
   function normalizeWord(word: string, lang: Lang = 'en'): NormalizedWord | null {
     const clean = word.trim();
     if (!clean) return null;
@@ -670,6 +711,7 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     analyzeSentence,
     analyzeSentences,
     lookupTerms,
+    findByHanja,
     normalizeWord,
     loadDetail,
     loadDetails,

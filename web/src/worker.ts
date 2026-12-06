@@ -56,6 +56,9 @@ self.onmessage = async (ev: MessageEvent) => {
     } else if (msg.type === 'detail') {
       if (!engine) throw new Error('Engine not initialized');
       post({ type: 'detail', id: msg.id, detail: engine.loadDetail(msg.entryId) });
+    } else if (msg.type === 'hanja') {
+      if (!engine) throw new Error('Engine not initialized');
+      post({ type: 'hanja', id: msg.id, entries: engine.findByHanja(msg.char, msg.limit) });
     }
   } catch (err) {
     post({

@@ -1,9 +1,11 @@
 import type {
   Breakdown,
+  DictSummary,
   EntryDetail,
   Lang,
   MatchedPattern,
   Piece,
+  SenseRelation,
   WordGroup,
 } from './engine';
 
@@ -23,6 +25,8 @@ export interface InspectorOptions {
   showHint?: boolean;
   slots?: InspectorSlots;
   onWordSelect?: (group: WordGroup, pieceIndex: number) => void;
+  onSelectEntry?: (entryId: number) => void;
+  findByHanja?: (char: string) => Promise<DictSummary[]>;
   onExampleClick?: (sentence: string) => void;
   onTtsError?: (message: string) => void;
   renderPieceAction?: (piece: Piece) => HTMLElement | null;
@@ -32,6 +36,9 @@ export interface InspectorOptions {
 export interface EntryDetailOptions {
   lang?: Lang;
   onClose?: () => void;
+  onBack?: () => void;
+  onSelectEntry?: (entryId: number) => void;
+  findByHanja?: (char: string) => Promise<DictSummary[]>;
   onExampleClick?: (sentence: string) => void;
   onTtsError?: (message: string) => void;
   headerAction?: HTMLElement | null;
@@ -168,9 +175,58 @@ function makeSpeakBtn(title: string, onClick: () => void, label?: string): HTMLB
   return btn;
 }
 
+const HANJA_CHAR = /[\u4E00-\u9FFF\uF900-\uFAFF]/;
+
+const RELATION_LABELS: Record<string, [string, string]> = {
+  유의어: ['Synonym', 'Synonyme'],
+  반대말: ['Antonym', 'Antonyme'],
+  반의어: ['Antonym', 'Antonyme'],
+  높임말: ['Honorific', 'Honorifique'],
+  낮춤말: ['Humble', 'Humble'],
+  참고어: ['Related', 'Voir aussi'],
+  관련어: ['Related', 'Lié'],
+  준말: ['Short form', 'Forme abrégée'],
+  본말: ['Full form', 'Forme complète'],
+  큰말: ['Strong vowel', 'Voyelle forte'],
+  작은말: ['Light vowel', 'Voyelle légère'],
+  센말: ['Tense form', 'Forme tendue'],
+  여린말: ['Soft form', 'Forme douce'],
+};
+
+function relationLabel(type: string, lang: Lang): string {
+  const pair = RELATION_LABELS[type];
+  if (!pair) return type;
+  return lang === 'fr' ? pair[1] : pair[0];
+}
+
+function groupRelations(
+  relations: SenseRelation[],
+  lang: Lang,
+): [string, SenseRelation[]][] {
+  const groups = new Map<string, SenseRelation[]>();
+  for (const rel of relations) {
+    const label = relationLabel(rel.type, lang);
+    let list = groups.get(label);
+    if (!list) {
+      list = [];
+      groups.set(label, list);
+    }
+    if (!list.some((r) => r.entryId === rel.entryId)) {
+      list.push(rel);
+    }
+  }
+  return Array.from(groups.entries());
+}
+
 function cleanGloss(raw: string): string {
   const t = raw.trim();
   return !t || /^\(?\s*no equivalent expression\s*\)?$/i.test(t) ? '' : raw;
+}
+
+function summaryShortGloss(item: DictSummary, lang: Lang): string {
+  const g = cleanGloss(lang === 'fr' ? item.frGloss : item.enGloss) || cleanGloss(item.enGloss);
+  if (g) return g;
+  return (lang === 'fr' ? item.frDefn : item.enDefn) || item.enDefn || '';
 }
 
 export function renderEntryDetail(
@@ -193,13 +249,119 @@ export function renderEntryDetail(
 
   const topRow = el('div', 'detail-top');
   const titleRow = el('div', 'detail-title');
+  if (options.onBack) {
+    const backBtn = el('button', 'ji-close-btn detail-back-btn', '←');
+    backBtn.type = 'button';
+    backBtn.title = 'Back to previous entry';
+    backBtn.onclick = options.onBack;
+    titleRow.appendChild(backBtn);
+  }
   titleRow.appendChild(
     el('h3', '', detail.term + (detail.homonym > 0 ? ` ${detail.homonym}` : '')),
   );
   if (hasTts) {
     titleRow.appendChild(makeSpeakBtn('Pronounce entry', () => speak(detail.term)));
   }
-  if (detail.origin) titleRow.appendChild(el('span', 'hanja', detail.origin));
+
+  let hanjaPanel: HTMLDivElement | null = null;
+  if (detail.origin) {
+    if (options.findByHanja && HANJA_CHAR.test(detail.origin)) {
+      const findByHanja = options.findByHanja;
+      const hanjaWrap = el('span', 'hanja hanja-group');
+      hanjaPanel = el('div', 'hanja-panel ji-hidden');
+      let activeChar = '';
+      let hanjaSeq = 0;
+      const charButtons: HTMLButtonElement[] = [];
+
+      const closeHanja = () => {
+        hanjaSeq++;
+        activeChar = '';
+        charButtons.forEach((b) => b.classList.remove('active'));
+        hanjaPanel?.classList.add('ji-hidden');
+        hanjaPanel?.replaceChildren();
+      };
+
+      const openHanja = (ch: string, btn: HTMLButtonElement) => {
+        if (activeChar === ch) {
+          closeHanja();
+          return;
+        }
+        activeChar = ch;
+        const seq = ++hanjaSeq;
+        charButtons.forEach((b) => b.classList.toggle('active', b === btn));
+        hanjaPanel?.classList.remove('ji-hidden');
+        hanjaPanel?.replaceChildren(el('div', 'hanja-loading', `Loading words with ${ch}…`));
+        findByHanja(ch).then(
+          (entries) => {
+            if (seq !== hanjaSeq || !hanjaPanel) return;
+            const others = entries.filter((e) => e.id !== detail.id);
+            const head = el('div', 'hanja-head');
+            head.appendChild(
+              el('span', 'ji-section-label', `Words with ${ch} (${others.length})`),
+            );
+            const xBtn = el('button', 'ji-close-btn', '✕');
+            xBtn.type = 'button';
+            xBtn.title = 'Close Hanja family';
+            xBtn.onclick = closeHanja;
+            head.appendChild(xBtn);
+
+            if (others.length === 0) {
+              hanjaPanel.replaceChildren(
+                head,
+                el('div', 'hanja-empty', `No other KRDict entries with ${ch}.`),
+              );
+              return;
+            }
+
+            const list = el('div', 'hanja-list');
+            for (const item of others) {
+              const row = options.onSelectEntry
+                ? el('button', 'hanja-item clickable')
+                : el('div', 'hanja-item');
+              if (row instanceof HTMLButtonElement) {
+                row.type = 'button';
+                row.onclick = () => options.onSelectEntry?.(item.id);
+              }
+              const left = el('span', 'hanja-item-main');
+              left.appendChild(
+                el('span', 'hanja-item-term', item.term + (item.homonym > 0 ? ` ${item.homonym}` : '')),
+              );
+              if (item.origin) left.appendChild(el('span', 'hanja-item-origin', item.origin));
+              if (item.level > 0) {
+                const stars = ['', '★', '★★', '★★★'][item.level] || '';
+                left.appendChild(el('span', `stars lv-${item.level}`, stars));
+              }
+              row.appendChild(left);
+              const gloss = summaryShortGloss(item, lang);
+              if (gloss) row.appendChild(el('span', 'hanja-item-gloss', gloss));
+              list.appendChild(row);
+            }
+            hanjaPanel.replaceChildren(head, list);
+          },
+          () => {
+            if (seq !== hanjaSeq) return;
+            closeHanja();
+          },
+        );
+      };
+
+      for (const ch of Array.from(detail.origin)) {
+        if (HANJA_CHAR.test(ch)) {
+          const btn = el('button', 'hanja-char', ch);
+          btn.type = 'button';
+          btn.title = `Show words with ${ch}`;
+          btn.onclick = () => openHanja(ch, btn);
+          charButtons.push(btn);
+          hanjaWrap.appendChild(btn);
+        } else {
+          hanjaWrap.appendChild(document.createTextNode(ch));
+        }
+      }
+      titleRow.appendChild(hanjaWrap);
+    } else {
+      titleRow.appendChild(el('span', 'hanja', detail.origin));
+    }
+  }
   if (detail.level > 0) {
     const stars = ['', '★', '★★', '★★★'][detail.level] || '';
     titleRow.appendChild(el('span', `badge lv-bg-${detail.level}`, stars));
@@ -226,6 +388,7 @@ export function renderEntryDetail(
   if (detail.pron) subParts.push(`[${detail.pron}]`);
   if (subParts.length) wrap.appendChild(el('div', 'detail-sub', subParts.join(' · ')));
   if (detail.forms) wrap.appendChild(el('div', 'detail-forms', `Forms: ${detail.forms}`));
+  if (hanjaPanel) wrap.appendChild(hanjaPanel);
 
   if (detail.conjugations && detail.conjugations.length > 0) {
     const details = el('details', 'conj-box');
@@ -261,7 +424,29 @@ export function renderEntryDetail(
     }
     if (s.koDefn) block.appendChild(el('div', 'sense-ko', s.koDefn));
     if (s.patterns.length) block.appendChild(el('div', 'sense-pat', s.patterns.join(' · ')));
+    if (s.relations && s.relations.length > 0) {
+      const relsWrap = el('div', 'sense-rels');
+      for (const [label, items] of groupRelations(s.relations, lang)) {
+        const groupEl = el('div', 'rel-group');
+        groupEl.appendChild(el('span', 'rel-label', label));
+        for (const rel of items) {
+          if (options.onSelectEntry) {
+            const chip = el('button', 'rel-chip', rel.term);
+            chip.type = 'button';
+            chip.onclick = () => options.onSelectEntry?.(rel.entryId);
+            groupEl.appendChild(chip);
+          } else {
+            groupEl.appendChild(el('span', 'rel-chip is-static', rel.term));
+          }
+        }
+        relsWrap.appendChild(groupEl);
+      }
+      block.appendChild(relsWrap);
+    }
     if (s.examples.length) {
+      const exBox = el('details', 'sense-ex-box');
+      const exLabel = lang === 'fr' ? 'Exemples' : 'Examples';
+      exBox.appendChild(el('summary', 'sense-ex-summary', `${exLabel} (${s.examples.length})`));
       const ul = el('ul', 'sense-ex');
       for (const ex of s.examples) {
         const li = el('li');
@@ -276,7 +461,8 @@ export function renderEntryDetail(
         }
         ul.appendChild(li);
       }
-      block.appendChild(ul);
+      exBox.appendChild(ul);
+      block.appendChild(exBox);
     }
     sensesWrap.appendChild(block);
   });
@@ -313,6 +499,7 @@ export function createSentenceInspector(
   let focusedPieceIdx = -1;
   let activeDetailEntryId = -1;
   let activeDetail: EntryDetail | null = null;
+  let detailHistory: EntryDetail[] = [];
   let detailSeq = 0;
 
   const addedRootClass = !container.classList.contains('josa-inspector');
@@ -362,6 +549,7 @@ export function createSentenceInspector(
     detailSeq++;
     activeDetailEntryId = -1;
     activeDetail = null;
+    detailHistory = [];
     detailPane.classList.add('ji-hidden');
     detailPane.replaceChildren();
   }
@@ -386,8 +574,15 @@ export function createSentenceInspector(
     }
   }
 
-  function openDictDetail(entryId: number, pieceIdx = -1) {
+  function openDictDetail(entryId: number, pieceIdx = -1, pushHistory = false) {
     if (entryId < 0) return;
+    if (pushHistory) {
+      if (activeDetail && activeDetail.id !== entryId) {
+        detailHistory.push(activeDetail);
+      }
+    } else {
+      detailHistory = [];
+    }
     const seq = ++detailSeq;
     focusedPieceIdx = pieceIdx;
     activeDetailEntryId = entryId;
@@ -769,10 +964,29 @@ export function createSentenceInspector(
     detailPane.classList.remove('ji-hidden');
     renderEntryDetail(detailPane, detail, {
       lang,
+      onBack:
+        detailHistory.length > 0
+          ? () => {
+              const prev = detailHistory.pop() ?? null;
+              if (!prev) return;
+              detailSeq++;
+              activeDetail = prev;
+              activeDetailEntryId = prev.id;
+              renderDetail(prev);
+            }
+          : undefined,
       onClose: () => {
         hideDetail();
         renderWordPane();
       },
+      onSelectEntry: (entryId) => {
+        if (options.onSelectEntry) {
+          options.onSelectEntry(entryId);
+        } else {
+          openDictDetail(entryId, -1, true);
+        }
+      },
+      findByHanja: options.findByHanja,
       onExampleClick: options.onExampleClick,
       onTtsError: options.onTtsError,
     });

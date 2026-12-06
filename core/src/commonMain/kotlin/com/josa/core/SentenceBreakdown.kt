@@ -63,6 +63,12 @@ data class DictSummary(
     }
 }
 
+data class DictRelation(
+    val type: String,
+    val term: String,
+    val entryId: Long
+)
+
 data class DictSense(
     val enGloss: String,
     val enDefn: String,
@@ -70,7 +76,8 @@ data class DictSense(
     val frDefn: String,
     val koDefn: String,
     val patterns: List<String>,
-    val examples: List<String>
+    val examples: List<String>,
+    val relations: List<DictRelation> = emptyList()
 ) {
     fun gloss(lang: DisplayLang = DisplayLang.EN): String =
         (if (lang == DisplayLang.FR) frGloss else enGloss)

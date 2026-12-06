@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import com.josa.core.DictDetail
 import com.josa.core.DictLookup
+import com.josa.core.DictRelation
 import com.josa.core.DictSense
 import com.josa.core.DictSummary
 import org.json.JSONArray
@@ -154,6 +155,80 @@ class KrDictDatabase(context: Context) : DictLookup {
         )
     }
 
+    fun loadDetailById(entryId: Long): DictDetail? {
+        val database = openDb()
+        return database.rawQuery(
+            """
+            SELECT id, term, homonym, pos, unit, level, origin, pron,
+                   en_gloss, en_defn, fr_gloss, fr_defn, forms, senses_json, conj_json
+            FROM entries
+            WHERE id = ?
+            """.trimIndent(),
+            arrayOf(entryId.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return@use null
+            val summary = DictSummary(
+                id = c.getLong(0),
+                term = c.getString(1),
+                homonym = c.getInt(2),
+                pos = c.getString(3),
+                unit = c.getString(4),
+                level = c.getInt(5),
+                origin = c.getString(6),
+                pron = c.getString(7),
+                enGloss = c.getString(8),
+                enDefn = c.getString(9),
+                frGloss = c.getString(10),
+                frDefn = c.getString(11)
+            )
+            DictDetail(
+                summary = summary,
+                forms = c.getString(12),
+                senses = parseSenses(c.getString(13)),
+                conjugations = parseConjugations(c.getString(14))
+            )
+        }
+    }
+
+    fun findByHanja(ch: Char, limit: Int = 15): List<DictSummary> {
+        if (limit <= 0) return emptyList()
+        val database = openDb()
+        val out = mutableListOf<DictSummary>()
+        val seen = HashSet<String>()
+        database.rawQuery(
+            """
+            SELECT id, term, homonym, pos, unit, level, origin, pron,
+                   en_gloss, en_defn, fr_gloss, fr_defn
+            FROM entries
+            WHERE origin LIKE ?
+            ORDER BY level DESC, homonym ASC
+            LIMIT ?
+            """.trimIndent(),
+            arrayOf("%$ch%", (limit * 2).toString())
+        ).use { c ->
+            while (c.moveToNext() && out.size < limit) {
+                val summary = DictSummary(
+                    id = c.getLong(0),
+                    term = c.getString(1),
+                    homonym = c.getInt(2),
+                    pos = c.getString(3),
+                    unit = c.getString(4),
+                    level = c.getInt(5),
+                    origin = c.getString(6),
+                    pron = c.getString(7),
+                    enGloss = c.getString(8),
+                    enDefn = c.getString(9),
+                    frGloss = c.getString(10),
+                    frDefn = c.getString(11)
+                )
+                if (seen.add("${summary.term}#${summary.homonym}")) {
+                    out.add(summary)
+                }
+            }
+        }
+        return out
+    }
+
     fun close() {
         synchronized(this) {
             db?.close()
@@ -166,7 +241,7 @@ class KrDictDatabase(context: Context) : DictLookup {
         private const val ASSET_NAME = "krdict.db"
         private const val PREFS_NAME = "josa_prefs"
         private const val KEY_DB_VERSION = "krdict_db_version"
-        private const val DB_ASSET_VERSION = 8
+        private const val DB_ASSET_VERSION = 9
 
         fun parseConjugations(json: String): List<Pair<String, String>> {
             if (json.isBlank()) return emptyList()
@@ -187,6 +262,16 @@ class KrDictDatabase(context: Context) : DictLookup {
                 val examples = obj.optJSONArray("ex")?.let { ea ->
                     List(ea.length()) { ea.getString(it) }
                 }.orEmpty()
+                val relations = obj.optJSONArray("r")?.let { ra ->
+                    List(ra.length()) { ri ->
+                        val item = ra.getJSONArray(ri)
+                        DictRelation(
+                            type = item.getString(0),
+                            term = item.getString(1),
+                            entryId = item.getLong(2)
+                        )
+                    }
+                }.orEmpty()
                 DictSense(
                     enGloss = obj.optString("eg", ""),
                     enDefn = obj.optString("ed", ""),
@@ -194,7 +279,8 @@ class KrDictDatabase(context: Context) : DictLookup {
                     frDefn = obj.optString("fd", ""),
                     koDefn = obj.optString("ko", ""),
                     patterns = patterns,
-                    examples = examples
+                    examples = examples,
+                    relations = relations
                 )
             }
         }

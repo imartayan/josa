@@ -168,6 +168,7 @@ def feat_dict(el):
 
 
 def parse_entry(el, with_fr=False):
+  xml_id = clean_val(el.get("val"))
   feats = feat_dict(el)
   lemma = el.find("Lemma")
   term = feat_dict(lemma)["writtenForm"]
@@ -235,6 +236,16 @@ def parse_entry(el, with_fr=False):
       if len(examples) >= MAX_EXAMPLES_PER_SENSE:
         break
 
+    raw_rels = []
+    for rel in s_el.findall("SenseRelation"):
+      rf = feat_dict(rel)
+      rel_type = rf.get("type", "")
+      rel_lemma = rf.get("lemma", "")
+      rel_id = rf.get("id", "")
+      rel_hom = int(rf.get("homonymNumber") or 0)
+      if rel_type and (rel_id or rel_lemma):
+        raw_rels.append((rel_type, rel_lemma, rel_id, rel_hom))
+
     sense_obj = {}
     if eg:
       sense_obj["eg"] = eg
@@ -250,9 +261,12 @@ def parse_entry(el, with_fr=False):
       sense_obj["p"] = patterns
     if examples:
       sense_obj["ex"] = examples
+    if raw_rels:
+      sense_obj["_rel"] = raw_rels
     senses.append(sense_obj)
 
   return (
+      xml_id,
       (
           term,
           homonym,
@@ -266,8 +280,8 @@ def parse_entry(el, with_fr=False):
           en_defn,
           fr_gloss,
           fr_defn,
-          json.dumps(senses, ensure_ascii=False, separators=(",", ":")),
       ),
+      senses,
       raw_forms,
   )
 
@@ -298,16 +312,58 @@ def build_db(xml_dir, db_path, gzip_path=None, with_fr=False):
       elif el.tag == "GlobalInformation":
         created = feat_dict(el).get("creationDate", "")
 
+  # Map KRDict XML entry IDs and (term, homonym) to SQLite row IDs (1-based).
+  # Proverbs/idioms can reuse their parent headword's XML val, so match
+  # (val, term) first.
+  xml_id_term_to_db = {}
+  xml_id_to_db = {}
+  term_hom_to_db = {}
+  db_id_to_term = {}
+  for db_id, (xml_id, row, _, _) in enumerate(parsed, 1):
+    term, homonym, unit = row[0], row[1], row[3]
+    if xml_id:
+      xml_id_term_to_db.setdefault((xml_id, term), db_id)
+      if unit == "단어":
+        xml_id_to_db.setdefault(xml_id, db_id)
+    term_hom_to_db.setdefault((term, homonym), db_id)
+    db_id_to_term[db_id] = term
+
   # Collect reusable predicate stems (so compounds like 가입되다 borrow 되다).
   stems = {}
-  for row, raw_forms in parsed:
+  for _, row, _, raw_forms in parsed:
     term, pos = row[0], row[2]
     if pos in PREDICATES and (found := conjugation_stems(term, raw_forms)):
       stems.setdefault(term, found)
 
   rows = []
   conj_count = 0
-  for row, raw_forms in parsed:
+  rel_count = 0
+  for db_id, (_, row, senses, raw_forms) in enumerate(parsed, 1):
+    for sense in senses:
+      raw_rels = sense.pop("_rel", None)
+      if not raw_rels:
+        continue
+      resolved = []
+      seen = set()
+      for rel_type, rel_lemma, rel_id, rel_hom in raw_rels:
+        target_id = xml_id_term_to_db.get((rel_id, rel_lemma))
+        if target_id is None and rel_lemma:
+          target_id = term_hom_to_db.get((rel_lemma, rel_hom))
+        if target_id is None and not rel_lemma:
+          target_id = xml_id_to_db.get(rel_id)
+        if (
+            target_id is None
+            or target_id == db_id
+            or (rel_type, target_id) in seen
+        ):
+          continue
+        seen.add((rel_type, target_id))
+        resolved.append([rel_type, db_id_to_term[target_id], target_id])
+      if resolved:
+        sense["r"] = resolved
+        rel_count += len(resolved)
+
+    senses_json = json.dumps(senses, ensure_ascii=False, separators=(",", ":"))
     term, pos, level = row[0], row[2], row[4]
     conj_json = ""
     if (
@@ -333,13 +389,13 @@ def build_db(xml_dir, db_path, gzip_path=None, with_fr=False):
             separators=(",", ":"),
         )
         conj_count += 1
-    rows.append((*row, conj_json))
+    rows.append((db_id, *row, senses_json, conj_json))
 
   conn.executemany(
       "INSERT INTO entries"
-      " (term,homonym,pos,unit,level,origin,pron,forms,"
+      " (id,term,homonym,pos,unit,level,origin,pron,forms,"
       "  en_gloss,en_defn,fr_gloss,fr_defn,senses_json,conj_json)"
-      " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+      " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       rows,
   )
   conn.execute(
@@ -360,7 +416,7 @@ def build_db(xml_dir, db_path, gzip_path=None, with_fr=False):
   raw_mb = os.path.getsize(db_path) / (1024 * 1024)
   print(
       f"Built {db_path}: {len(rows):,} entries ({conj_count:,} conjugation"
-      f" tables), {raw_mb:.1f} MB"
+      f" tables, {rel_count:,} relations), {raw_mb:.1f} MB"
   )
 
   if gzip_path:
