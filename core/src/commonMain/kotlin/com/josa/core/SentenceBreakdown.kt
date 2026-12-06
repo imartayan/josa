@@ -279,7 +279,7 @@ object SentenceBreakdown {
                 terms += normalizeJamo(a.form + b.form) + "다"
             } else if (tA == "XR" && (tB == "XSM" || tB == "XSN")) {
                 terms += normalizeJamo(a.form + b.form)
-            } else if ((tA == "XR" || tA == "MAG") && tB == "VV") {
+            } else if ((tA == "XR" || tA == "MAG" || tA == "NNG") && tB == "VV") {
                 terms += normalizeJamo(a.form + b.form) + "다"
             } else if (tA == "EP" && tB == "EF") {
                 terms += "-" + normalizeJamo(b.form)
@@ -323,7 +323,7 @@ object SentenceBreakdown {
                         continue
                     }
                 }
-                if (sameWord && (tTag == "XR" || tTag == "MAG") && nTag == "VV") {
+                if (sameWord && (tTag == "XR" || tTag == "MAG" || tTag == "NNG") && nTag == "VV") {
                     val compound = normalizeJamo(tok.form + nxt.form) + "다"
                     if (compound in index) {
                         out += RawToken(tok.form + nxt.form, "VV", tok.wordPosition, tok.start, spanLen)

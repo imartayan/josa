@@ -8,6 +8,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="stylesheet" href="./src/inspector.css" />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
@@ -31,8 +32,8 @@
       <div id="progress-text" class="progress-text">Starting worker…</div>
     </div>
 
-    <main class="layout">
-      <section class="left-pane">
+    <main id="main-layout" class="layout">
+      <section id="left-pane" class="left-pane">
         <div class="card input-card">
           <textarea
             id="sentence-input"
@@ -53,16 +54,9 @@
 
         <div id="error-box" class="error-box hidden"></div>
         <div id="sentences-card" class="card sentences-card hidden"></div>
-        <div id="split-bar" class="split-bar hidden"></div>
-        <div id="highlighted-card" class="card highlighted-card hidden"></div>
       </section>
 
-      <aside class="right-pane">
-        <div id="word-pane"></div>
-        <div id="detail-pane" class="hidden"></div>
-      </aside>
-
-      <a id="papago-bar" class="papago-bar hidden" target="_blank" rel="noopener"></a>
+      <aside id="right-pane" class="right-pane"></aside>
     </main>
 
     <dialog id="history-dialog" class="history-dialog">
@@ -126,8 +120,8 @@
           <p>
             <kbd>Ctrl/Cmd</kbd> + <kbd>Enter</kbd> break down ·
             <kbd>←</kbd> <kbd>→</kbd> step words ·
-            <kbd>↑</kbd> <kbd>↓</kbd> step entries ·
-            <kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd> switch sentences ·
+            <kbd>↑</kbd> <kbd>↓</kbd> switch sentences ·
+            <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Enter</kbd> step entries ·
             <kbd>Esc</kbd> close dictionary entry
           </p>
         </div>

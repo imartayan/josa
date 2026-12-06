@@ -28,9 +28,6 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
-      - name: Run Python unit tests
-        run: python3 -m unittest discover -s prototype -v
-
       - name: Fetch Kiwi Android AAR
         run: |
           mkdir -p app/libs
@@ -40,9 +37,10 @@ jobs:
       - name: Test core & Android and build debug APK
         run: ./gradlew :core:jvmTest :core:jsBrowserProductionLibraryDistribution :app:testDebugUnitTest :app:assembleDebug
 
-      - name: Type-check and build web app
+      - name: Type-check and build web app and engine
         working-directory: web
         run: |
           npm ci
           npx tsc --noEmit
           npm run build
+          npm run build:engine

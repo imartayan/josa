@@ -192,4 +192,30 @@ class SentenceBreakdownTest {
         assertEquals(listOf("0:1", "1:0"), res.patterns[0].pieceKeys)
         assertEquals("one does the act for someone.", res.patterns[0].entry.shortMeaning())
     }
+
+    @Test
+    fun mergesNounVerbCompounds() {
+        val compoundLookup = object : DictLookup {
+            private val words = listOf(
+                entry(2147, "걱정", "명사", level = 3, enGloss = "worry"),
+                entry(2152, "걱정되다", "동사", level = 3, enGloss = "be worried"),
+                entry(10, "되다", "동사", level = 3, enGloss = "become"),
+                entry(11, "-어", "어미")
+            ).groupBy { it.term }
+
+            override fun findByTerms(terms: Set<String>) =
+                terms.mapNotNull { t -> words[t]?.let { t to it } }.toMap()
+        }
+
+        val groups = SentenceBreakdown.analyze(
+            "걱정돼",
+            listOf(
+                RawToken("걱정", "NNG", 0, 0, 2),
+                RawToken("되", "VV", 0, 2, 1),
+                RawToken("어", "EC", 0, 2, 1)
+            ),
+            compoundLookup
+        )
+        assertEquals(listOf("걱정되다", "-어"), groups[0].pieces.map { it.entry?.term })
+    }
 }

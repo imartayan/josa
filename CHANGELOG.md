@@ -4,6 +4,12 @@ All notable changes to Josa are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- Reusable `josa-engine` and `josa-inspector` web library artifacts (`josa-engine.mjs`, `josa-engine.d.ts`, `josa-inspector.mjs`, `josa-inspector.d.ts`, `josa-inspector.css`) with shared same-origin Cache API keys, batch analysis helpers, and a framework-free sentence inspector widget.
+
+### Fixed
+- Merge same-word `NNG + VV` compound verbs present in KRDict (e.g. `걱정돼` → `걱정되다`).
+
 ## [1.0.0] - 2026-12-05
 
 ### Added

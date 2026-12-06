@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:engine": "vite build --config vite.engine.config.ts && vite build --config vite.inspector.config.ts && tsc -p tsconfig.engine.json && node --input-type=module -e \"import fs from 'node:fs'; fs.renameSync('dist-engine/engine.d.ts', 'dist-engine/josa-engine.d.ts'); fs.writeFileSync('dist-engine/josa-inspector.d.ts', fs.readFileSync('dist-engine/inspector.d.ts', 'utf8').replaceAll('./engine', './josa-engine')); fs.unlinkSync('dist-engine/inspector.d.ts'); fs.copyFileSync('src/inspector.css', 'dist-engine/josa-inspector.css');\"",
     "preview": "vite preview"
   },
   "dependencies": {

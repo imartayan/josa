@@ -41,7 +41,7 @@ jobs:
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/spellcheck-ko/korean-dict-nikl.git "$RUNNER_TEMP/korean-dict-nikl"
           git -C "$RUNNER_TEMP/korean-dict-nikl" sparse-checkout set krdict
-          python3 prototype/build_db.py \
+          python3 build_db.py \
             --xml-dir "$RUNNER_TEMP/korean-dict-nikl/krdict" \
             --out "$RUNNER_TEMP/krdict.db" \
             --gzip web/public/data/krdict.db.gz
@@ -55,7 +55,7 @@ jobs:
       - name: Build shared Kotlin/JS core
         run: ./gradlew :core:jsBrowserProductionLibraryDistribution
 
-      - name: Build web bundle
+      - name: Build web bundle and engine
         working-directory: web
         run: |
           npm ci
@@ -63,6 +63,9 @@ jobs:
           cp node_modules/kiwi-nlp/dist/kiwi-wasm.wasm node_modules/sql.js/dist/sql-wasm.wasm public/wasm/
           npx tsc --noEmit
           npm run build
+          npm run build:engine
+          mkdir -p dist/engine
+          cp dist-engine/josa-engine.mjs dist-engine/josa-engine.d.ts dist-engine/josa-inspector.mjs dist-engine/josa-inspector.d.ts dist-engine/josa-inspector.css dist/engine/
 
       - uses: actions/upload-pages-artifact@v5
         with:

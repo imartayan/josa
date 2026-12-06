@@ -1,0 +1,678 @@
+import { KiwiBuilder, type Kiwi } from 'kiwi-nlp';
+import initSqlJs, { type Database } from 'sql.js';
+import { JsDictSummary, JsRawToken, analyzeTokens } from 'josa-core';
+
+export const MODEL_CACHE = 'josa-kiwi-v0.25.0';
+export const DB_CACHE = 'josa-krdict-v9';
+export const DB_SCHEMA_VERSION = 1;
+
+export const MODEL_FILES: readonly string[] = [
+  'combiningRule.txt',
+  'cong.mdl',
+  'contraction.dict',
+  'default.dict',
+  'dialect.dict',
+  'extract.mdl',
+  'multi.dict',
+  'nounchr.mdl',
+  'sj.morph',
+  'typo.dict',
+];
+
+export const ASSET_PATHS = {
+  modelDir: 'kiwi_model',
+  db: 'data/krdict.db.gz',
+  kiwiWasm: 'wasm/kiwi-wasm.wasm',
+  sqlWasm: 'wasm/sql-wasm.wasm',
+} as const;
+
+export type Lang = 'en' | 'fr';
+
+export interface Piece {
+  form: string;
+  tag: string;
+  start: number;
+  length: number;
+  role: string;
+  entryId: number;
+  term: string;
+  posLabel: string;
+  level: number;
+  levelStars: string;
+  meaning: string;
+  isGrammar: boolean;
+}
+
+export interface WordGroup {
+  surface: string;
+  wordPosition: number;
+  pieces: Piece[];
+}
+
+export interface MatchedPattern {
+  entryId: number;
+  term: string;
+  meaning: string;
+  pieceKeys: string[];
+}
+
+export interface Breakdown {
+  words: WordGroup[];
+  patterns: MatchedPattern[];
+}
+
+export interface Sense {
+  enGloss: string;
+  enDefn: string;
+  frGloss: string;
+  frDefn: string;
+  koDefn: string;
+  patterns: string[];
+  examples: string[];
+}
+
+export interface EntryDetail {
+  id: number;
+  term: string;
+  homonym: number;
+  pos: string;
+  unit: string;
+  level: number;
+  origin: string;
+  pron: string;
+  forms: string;
+  senses: Sense[];
+  conjugations: [string, string][];
+}
+
+export interface DictSummary {
+  id: number;
+  term: string;
+  homonym: number;
+  pos: string;
+  unit: string;
+  level: number;
+  origin: string;
+  pron: string;
+  enGloss: string;
+  enDefn: string;
+  frGloss: string;
+  frDefn: string;
+}
+
+export interface RawToken {
+  form: string;
+  tag: string;
+  wordPosition: number;
+  start: number;
+  length: number;
+}
+
+export interface NormalizedWord {
+  term: string;
+  entryId: number;
+  pos: string;
+}
+
+export interface InitProgress {
+  stage: string;
+  loaded: number;
+  total: number;
+}
+
+export interface InitOptions {
+  baseUrl?: string;
+  modelBaseUrl?: string;
+  dbUrl?: string;
+  wasmBaseUrl?: string;
+  onProgress?: (progress: InitProgress) => void;
+}
+
+export interface EngineMeta {
+  loadMs: number;
+  hasFrench: boolean;
+  entryCount: number;
+  schemaVersion: number;
+  modelVersion: string;
+  dbVersion: string;
+}
+
+export interface AnalyzeOptions {
+  topN?: number;
+}
+
+export interface BatchAnalyzeOptions {
+  topN?: number;
+  onProgress?: (done: number, total: number) => void;
+}
+
+export interface Engine {
+  readonly meta: EngineMeta;
+  splitSentences(text: string): string[];
+  tokenize(sentence: string): RawToken[];
+  analyzeSentence(sentence: string, lang?: Lang, options?: AnalyzeOptions): Breakdown[];
+  analyzeSentences(sentences: string[], lang?: Lang, options?: BatchAnalyzeOptions): Breakdown[];
+  lookupTerms(terms: string[]): DictSummary[];
+  normalizeWord(word: string, lang?: Lang): NormalizedWord | null;
+  loadDetail(entryId: number): EntryDetail | null;
+  loadDetails(entryIds: number[]): Map<number, EntryDetail>;
+  close(): void;
+}
+
+type ChunkCb = (delta: number, totalDelta: number) => void;
+
+function withTrailingSlash(url: string): string {
+  return url.endsWith('/') ? url : `${url}/`;
+}
+
+function resolveCacheKey(path: string): string {
+  const origin = typeof self !== 'undefined' ? self.location?.origin : undefined;
+  if (origin && origin !== 'null') {
+    return new URL(path, origin).href;
+  }
+  return path;
+}
+
+async function fetchCached(
+  cacheName: string,
+  cachePath: string,
+  fetchUrl: string,
+  onChunk: ChunkCb,
+): Promise<Uint8Array> {
+  const cache = typeof caches !== 'undefined' ? await caches.open(cacheName) : null;
+  const cacheKey = resolveCacheKey(cachePath);
+  let resp = cache ? await cache.match(cacheKey) : undefined;
+  if (!resp) {
+    const netResp = await fetch(fetchUrl);
+    if (!netResp.ok) throw new Error(`HTTP ${netResp.status} for ${fetchUrl}`);
+    if (cache) await cache.put(cacheKey, netResp.clone());
+    resp = netResp;
+  }
+
+  const lenHeader = resp.headers.get('content-length');
+  const expected = lenHeader ? Number(lenHeader) : 0;
+  if (expected > 0) onChunk(0, expected);
+
+  if (!resp.body) {
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    onChunk(buf.byteLength, expected > 0 ? 0 : buf.byteLength);
+    return buf;
+  }
+
+  const reader = resp.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    loaded += value.byteLength;
+    onChunk(value.byteLength, 0);
+  }
+  if (expected === 0) onChunk(0, loaded);
+
+  const out = new Uint8Array(loaded);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return out;
+}
+
+async function gunzipIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
+  // Some servers (e.g. vite preview) send Content-Encoding: gzip on .gz files,
+  // so fetch() already decompressed them; GitHub Pages serves raw gzip bytes.
+  if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
+  const ds = new DecompressionStream('gzip');
+  const stream = new Response(bytes as BufferSource).body!.pipeThrough(ds);
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function rowToJsSummary(r: unknown[]): JsDictSummary {
+  return new JsDictSummary(
+    Number(r[0]),
+    String(r[1]),
+    Number(r[2]),
+    String(r[3]),
+    String(r[4]),
+    Number(r[5]),
+    String(r[6]),
+    String(r[7]),
+    String(r[8]),
+    String(r[9]),
+    String(r[10]),
+    String(r[11]),
+  );
+}
+
+function jsSummaryToPlain(s: JsDictSummary): DictSummary {
+  return {
+    id: s.id,
+    term: s.term,
+    homonym: s.homonym,
+    pos: s.pos,
+    unit: s.unit,
+    level: s.level,
+    origin: s.origin,
+    pron: s.pron,
+    enGloss: s.enGloss,
+    enDefn: s.enDefn,
+    frGloss: s.frGloss,
+    frDefn: s.frDefn,
+  };
+}
+
+interface RawSense {
+  eg?: string;
+  ed?: string;
+  fg?: string;
+  fd?: string;
+  ko?: string;
+  p?: string[];
+  ex?: string[];
+}
+
+function rowToDetail(r: unknown[]): EntryDetail {
+  const conjRaw = String(r[14] || '');
+  const rawSenses = JSON.parse(String(r[13])) as RawSense[];
+  return {
+    id: Number(r[0]),
+    term: String(r[1]),
+    homonym: Number(r[2]),
+    pos: String(r[3]),
+    unit: String(r[4]),
+    level: Number(r[5]),
+    origin: String(r[6]),
+    pron: String(r[7]),
+    forms: String(r[8]),
+    senses: rawSenses.map((s) => ({
+      enGloss: s.eg ?? '',
+      enDefn: s.ed ?? '',
+      frGloss: s.fg ?? '',
+      frDefn: s.fd ?? '',
+      koDefn: s.ko ?? '',
+      patterns: s.p ?? [],
+      examples: s.ex ?? [],
+    })),
+    conjugations: conjRaw ? (JSON.parse(conjRaw) as [string, string][]) : [],
+  };
+}
+
+export async function initEngine(options: InitOptions = {}): Promise<Engine> {
+  const t0 = performance.now();
+  const baseUrl = withTrailingSlash(
+    options.baseUrl ??
+      (typeof self !== 'undefined' && self.location?.href
+        ? new URL('./', self.location.href).href
+        : 'http://localhost/'),
+  );
+  const modelBase = withTrailingSlash(
+    options.modelBaseUrl ?? new URL(`${ASSET_PATHS.modelDir}/`, baseUrl).href,
+  );
+  const wasmBase = withTrailingSlash(
+    options.wasmBaseUrl ?? new URL('wasm/', baseUrl).href,
+  );
+  const dbFetchUrl =
+    options.dbUrl ?? new URL(`${ASSET_PATHS.db}?v=${DB_CACHE}`, baseUrl).href;
+
+  let loaded = 0;
+  let total = 0;
+  let lastProgress = 0;
+
+  const emitProgress = (stage: string, curLoaded: number, curTotal: number) => {
+    options.onProgress?.({ stage, loaded: curLoaded, total: curTotal });
+  };
+
+  const onChunk: ChunkCb = (dLoaded, dTotal) => {
+    loaded += dLoaded;
+    total = Math.max(total + dTotal, loaded);
+    const now = performance.now();
+    if (now - lastProgress > 80) {
+      lastProgress = now;
+      emitProgress('Downloading model & dictionary', loaded, total);
+    }
+  };
+
+  // Clean up only stale shared data caches (never app-shell caches).
+  if (typeof caches !== 'undefined') {
+    const keep = new Set([MODEL_CACHE, DB_CACHE]);
+    for (const name of await caches.keys()) {
+      const isSharedDataCache =
+        name.startsWith('josa-kiwi-') || name.startsWith('josa-krdict-');
+      if (isSharedDataCache && !keep.has(name)) {
+        await caches.delete(name);
+      }
+    }
+  }
+
+  const modelEntriesPromise = Promise.all(
+    MODEL_FILES.map(async (name) => {
+      const fetchUrl = new URL(`${name}?v=${MODEL_CACHE}`, modelBase).href;
+      const cachePath = `/__josa_cache__/kiwi/${MODEL_CACHE}/${name}`;
+      return [name, await fetchCached(MODEL_CACHE, cachePath, fetchUrl, onChunk)] as const;
+    }),
+  );
+
+  const dbGzPromise = fetchCached(
+    DB_CACHE,
+    `/__josa_cache__/krdict/${DB_CACHE}/krdict.db.gz`,
+    dbFetchUrl,
+    onChunk,
+  );
+
+  const [modelEntries, dbGz, SQL, builder] = await Promise.all([
+    modelEntriesPromise,
+    dbGzPromise,
+    initSqlJs({ locateFile: () => new URL('sql-wasm.wasm', wasmBase).href }),
+    KiwiBuilder.create(new URL('kiwi-wasm.wasm', wasmBase).href),
+  ]);
+
+  emitProgress('Decompressing KRDict SQLite…', total, total);
+  const dbBytes = await gunzipIfNeeded(dbGz);
+  let db: Database | null = new SQL.Database(dbBytes);
+
+  emitProgress('Initializing Kiwi cong model…', total, total);
+  const modelFiles: Record<string, Uint8Array> = Object.fromEntries(modelEntries);
+  const kiwi: Kiwi = await builder.build({ modelFiles, modelType: 'cong' });
+
+  const metaMap: Record<string, string> = {};
+  const metaStmt = db.prepare('SELECT key, value FROM meta');
+  try {
+    while (metaStmt.step()) {
+      const r = metaStmt.get();
+      metaMap[String(r[0])] = String(r[1]);
+    }
+  } finally {
+    metaStmt.free();
+  }
+
+  const meta: EngineMeta = {
+    loadMs: Math.round(performance.now() - t0),
+    hasFrench: metaMap['has_fr'] === '1',
+    entryCount: Number(metaMap['count'] || 0),
+    schemaVersion: Number(metaMap['schema_version'] || 1),
+    modelVersion: MODEL_CACHE,
+    dbVersion: DB_CACHE,
+  };
+
+  // Per-engine in-memory caches avoid redundant SQLite round-trips across batch workloads.
+  const termCache = new Map<string, JsDictSummary[]>();
+  const patternCache = new Map<string, JsDictSummary | null>();
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+
+  const requireDb = (): Database => {
+    if (!db) throw new Error('Engine has been closed');
+    return db;
+  };
+
+  function queryByTerms(terms: string[]): JsDictSummary[] {
+    if (terms.length === 0) return [];
+    const activeDb = requireDb();
+    const missing: string[] = [];
+    const seenMissing = new Set<string>();
+    for (const t of terms) {
+      if (!termCache.has(t) && !seenMissing.has(t)) {
+        seenMissing.add(t);
+        missing.push(t);
+      }
+    }
+    if (missing.length > 0) {
+      for (const t of missing) termCache.set(t, []);
+      for (let i = 0; i < missing.length; i += 500) {
+        const chunk = missing.slice(i, i + 500);
+        const placeholders = chunk.map(() => '?').join(',');
+        const stmt = activeDb.prepare(
+          `SELECT id, term, homonym, pos, unit, level, origin, pron,
+                  en_gloss, en_defn, fr_gloss, fr_defn
+           FROM entries
+           WHERE term IN (${placeholders})
+           ORDER BY level DESC, homonym ASC`,
+        );
+        try {
+          stmt.bind(chunk);
+          while (stmt.step()) {
+            const summary = rowToJsSummary(stmt.get());
+            termCache.get(summary.term)?.push(summary);
+          }
+        } finally {
+          stmt.free();
+        }
+      }
+    }
+
+    const results: JsDictSummary[] = [];
+    const emitted = new Set<string>();
+    for (const t of terms) {
+      if (emitted.has(t)) continue;
+      emitted.add(t);
+      const cached = termCache.get(t);
+      if (cached) {
+        for (const s of cached) results.push(s);
+      }
+    }
+    return results;
+  }
+
+  function queryPatterns(compacts: string[]): JsDictSummary[] {
+    if (compacts.length === 0) return [];
+    const activeDb = requireDb();
+    const missing: string[] = [];
+    const seenMissing = new Set<string>();
+    for (const c of compacts) {
+      if (!patternCache.has(c) && !seenMissing.has(c)) {
+        seenMissing.add(c);
+        missing.push(c);
+      }
+    }
+    if (missing.length > 0) {
+      for (const c of missing) patternCache.set(c, null);
+      for (let i = 0; i < missing.length; i += 500) {
+        const chunk = missing.slice(i, i + 500);
+        const placeholders = chunk.map(() => '?').join(',');
+        const stmt = activeDb.prepare(
+          `SELECT p.compact, e.id, e.term, e.homonym, e.pos, e.unit, e.level, e.origin, e.pron,
+                  e.en_gloss, e.en_defn, e.fr_gloss, e.fr_defn
+           FROM patterns p
+           JOIN entries e ON e.id = p.entry_id
+           WHERE p.compact IN (${placeholders})`,
+        );
+        try {
+          stmt.bind(chunk);
+          while (stmt.step()) {
+            const r = stmt.get();
+            const compact = String(r[0]);
+            if (!patternCache.get(compact)) {
+              patternCache.set(compact, rowToJsSummary(r.slice(1)));
+            }
+          }
+        } finally {
+          stmt.free();
+        }
+      }
+    }
+
+    const results: JsDictSummary[] = [];
+    const emitted = new Set<string>();
+    for (const c of compacts) {
+      if (emitted.has(c)) continue;
+      emitted.add(c);
+      const hit = patternCache.get(c);
+      if (hit) results.push(hit);
+    }
+    return results;
+  }
+
+  function splitSentences(text: string): string[] {
+    const trimmed = text.trim();
+    if (!trimmed) return [];
+    const split = kiwi.splitIntoSents(trimmed);
+    // kiwi-nlp's splitIntoSents returns UTF-8 byte offsets, not UTF-16 indices.
+    const utf8 = encoder.encode(trimmed);
+    const out = split.spans
+      .map((s) => decoder.decode(utf8.subarray(s.start, s.end)).trim())
+      .filter((s) => s.length > 0);
+    return out.length > 0 ? out : [trimmed];
+  }
+
+  function tokenize(sentence: string): RawToken[] {
+    const tokens = kiwi.tokenize(sentence);
+    return tokens.map((t) => ({
+      form: t.str,
+      tag: t.tag,
+      wordPosition: t.wordPosition,
+      start: t.position,
+      length: t.length,
+    }));
+  }
+
+  function analyzeSentence(
+    sentence: string,
+    lang: Lang = 'en',
+    analyzeOpts: AnalyzeOptions = {},
+  ): Breakdown[] {
+    const topN = Math.max(1, analyzeOpts.topN ?? 2);
+    const candidates = kiwi.analyzeTopN(sentence, topN);
+    const topScore = candidates[0]?.score ?? 0;
+    const seen = new Set<string>();
+    const breakdowns: Breakdown[] = [];
+
+    for (let i = 0; i < candidates.length; i++) {
+      const cand = candidates[i];
+      if (i > 0 && topScore - cand.score > 3.0) continue;
+      const rawTokens = cand.tokens.map(
+        (t) => new JsRawToken(t.str, t.tag, t.wordPosition, t.position, t.length),
+      );
+      const res = analyzeTokens(sentence, rawTokens, lang, queryByTerms, queryPatterns);
+      const sig = res.words
+        .flatMap((g) => g.pieces.map((p) => `${p.form}=${p.term}`))
+        .join('|');
+      if (seen.has(sig)) continue;
+      seen.add(sig);
+      breakdowns.push({
+        words: res.words.map((g) => ({
+          surface: g.surface,
+          wordPosition: g.wordPosition,
+          pieces: g.pieces.map((p) => ({
+            form: p.form,
+            tag: p.tag,
+            start: p.start,
+            length: p.length,
+            role: p.role,
+            entryId: p.entryId,
+            term: p.term,
+            posLabel: p.posLabel,
+            level: p.level,
+            levelStars: p.levelStars,
+            meaning: p.meaning,
+            isGrammar: p.isGrammar,
+          })),
+        })),
+        patterns: res.patterns.map((pat) => ({
+          entryId: pat.entryId,
+          term: pat.term,
+          meaning: pat.meaning,
+          pieceKeys: Array.from(pat.pieceKeys),
+        })),
+      });
+    }
+    return breakdowns;
+  }
+
+  function analyzeSentences(
+    sentences: string[],
+    lang: Lang = 'en',
+    batchOpts: BatchAnalyzeOptions = {},
+  ): Breakdown[] {
+    const topN = Math.max(1, batchOpts.topN ?? 1);
+    const totalSents = sentences.length;
+    const out: Breakdown[] = new Array(totalSents);
+    for (let i = 0; i < totalSents; i++) {
+      const res = analyzeSentence(sentences[i], lang, { topN });
+      out[i] = res[0] ?? { words: [], patterns: [] };
+      if (batchOpts.onProgress && ((i + 1) % 20 === 0 || i + 1 === totalSents)) {
+        batchOpts.onProgress(i + 1, totalSents);
+      }
+    }
+    return out;
+  }
+
+  function lookupTerms(terms: string[]): DictSummary[] {
+    return queryByTerms(terms).map(jsSummaryToPlain);
+  }
+
+  function normalizeWord(word: string, lang: Lang = 'en'): NormalizedWord | null {
+    const clean = word.trim();
+    if (!clean) return null;
+    const direct = queryByTerms([clean]);
+    if (direct.length > 0) {
+      return { term: direct[0].term, entryId: direct[0].id, pos: direct[0].pos };
+    }
+    const res = analyzeSentence(clean, lang, { topN: 1 })[0];
+    if (!res) return null;
+    const pieces = res.words.flatMap((g) => g.pieces);
+    const pick =
+      pieces.find((p) => p.entryId >= 0 && !p.isGrammar) ??
+      pieces.find((p) => p.entryId >= 0);
+    if (!pick) return null;
+    const matched = queryByTerms([pick.term]).find((s) => s.id === pick.entryId);
+    return {
+      term: pick.term,
+      entryId: pick.entryId,
+      pos: matched?.pos || pick.posLabel,
+    };
+  }
+
+  function loadDetail(entryId: number): EntryDetail | null {
+    return loadDetails([entryId]).get(entryId) ?? null;
+  }
+
+  function loadDetails(entryIds: number[]): Map<number, EntryDetail> {
+    const out = new Map<number, EntryDetail>();
+    if (entryIds.length === 0) return out;
+    const activeDb = requireDb();
+    const unique = Array.from(new Set(entryIds.filter((id) => id >= 0)));
+    for (let i = 0; i < unique.length; i += 500) {
+      const chunk = unique.slice(i, i + 500);
+      const placeholders = chunk.map(() => '?').join(',');
+      const stmt = activeDb.prepare(
+        `SELECT id, term, homonym, pos, unit, level, origin, pron, forms,
+                en_gloss, en_defn, fr_gloss, fr_defn, senses_json, conj_json
+         FROM entries WHERE id IN (${placeholders})`,
+      );
+      try {
+        stmt.bind(chunk);
+        while (stmt.step()) {
+          const detail = rowToDetail(stmt.get());
+          out.set(detail.id, detail);
+        }
+      } finally {
+        stmt.free();
+      }
+    }
+    return out;
+  }
+
+  function close() {
+    termCache.clear();
+    patternCache.clear();
+    if (db) {
+      db.close();
+      db = null;
+    }
+  }
+
+  return {
+    meta,
+    splitSentences,
+    tokenize,
+    analyzeSentence,
+    analyzeSentences,
+    lookupTerms,
+    normalizeWord,
+    loadDetail,
+    loadDetails,
+    close,
+  };
+}

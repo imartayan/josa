@@ -29,13 +29,19 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Build KRDict SQLite database
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/spellcheck-ko/korean-dict-nikl.git "$RUNNER_TEMP/korean-dict-nikl"
           git -C "$RUNNER_TEMP/korean-dict-nikl" sparse-checkout set krdict
-          python3 prototype/build_db.py \
+          python3 build_db.py \
             --xml-dir "$RUNNER_TEMP/korean-dict-nikl/krdict" \
             --out app/src/main/assets/krdict.db
 
@@ -58,7 +64,15 @@ jobs:
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew :core:jvmTest :app:testDebugUnitTest :app:assembleRelease
+        run: ./gradlew :core:jvmTest :core:jsBrowserProductionLibraryDistribution :app:testDebugUnitTest :app:assembleRelease
+
+      - name: Build reusable web engine artifact
+        env:
+          TAG: ${{ env.RELEASE_TAG }}
+        run: |
+          npm --prefix web ci
+          npm --prefix web run build:engine
+          tar -czf "josa-engine-${TAG}.tar.gz" -C web/dist-engine josa-engine.mjs josa-engine.d.ts josa-inspector.mjs josa-inspector.d.ts josa-inspector.css
 
       - name: Extract release notes from CHANGELOG and stage APK
         id: notes
@@ -92,7 +106,9 @@ jobs:
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           body_path: ${{ runner.temp }}/release_notes.md
-          files: Josa-*-arm64.apk
+          files: |
+            Josa-*-arm64.apk
+            josa-engine-*.tar.gz
 
       - name: Publish GitHub Release (auto-generated notes fallback)
         if: steps.notes.outputs.has_notes != 'true'
@@ -100,13 +116,15 @@ jobs:
         with:
           tag_name: ${{ env.RELEASE_TAG }}
           generate_release_notes: true
-          files: Josa-*-arm64.apk
+          files: |
+            Josa-*-arm64.apk
+            josa-engine-*.tar.gz
 
       - name: Promote [Unreleased] heading in CHANGELOG.md on main
         env:
           TAG: ${{ env.RELEASE_TAG }}
         run: |
-          rm -f Josa-*-arm64.apk
+          rm -f Josa-*-arm64.apk josa-engine-*.tar.gz
           git fetch origin main --depth=1
           git checkout -B main origin/main
           python3 - <<'EOF'

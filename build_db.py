@@ -65,7 +65,7 @@ CREATE TABLE entries (
   en_defn TEXT NOT NULL,
   fr_gloss TEXT NOT NULL,
   fr_defn TEXT NOT NULL,
-  detail_json TEXT NOT NULL,
+  senses_json TEXT NOT NULL,
   conj_json TEXT NOT NULL
 );
 CREATE INDEX idx_entries_term ON entries(term);
@@ -338,7 +338,7 @@ def build_db(xml_dir, db_path, gzip_path=None, with_fr=False):
   conn.executemany(
       "INSERT INTO entries"
       " (term,homonym,pos,unit,level,origin,pron,forms,"
-      "  en_gloss,en_defn,fr_gloss,fr_defn,detail_json,conj_json)"
+      "  en_gloss,en_defn,fr_gloss,fr_defn,senses_json,conj_json)"
       " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
       rows,
   )
@@ -352,6 +352,7 @@ def build_db(xml_dir, db_path, gzip_path=None, with_fr=False):
   conn.execute(
       "INSERT INTO meta VALUES ('has_fr', ?)", ("1" if with_fr else "0",)
   )
+  conn.execute("INSERT INTO meta VALUES ('schema_version', '1')")
   conn.commit()
   conn.execute("VACUUM")
   conn.close()

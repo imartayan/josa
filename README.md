@@ -29,7 +29,7 @@ Sparse-clone the KRDict XML dump from [korean-dict-nikl](https://github.com/spel
 git clone --depth 1 --filter=blob:none --sparse https://github.com/spellcheck-ko/korean-dict-nikl.git
 git -C korean-dict-nikl sparse-checkout set krdict
 
-python3 prototype/build_db.py --xml-dir korean-dict-nikl/krdict \
+python3 build_db.py --xml-dir korean-dict-nikl/krdict \
   --out app/src/main/assets/krdict.db \
   --gzip web/public/data/krdict.db.gz
 ```

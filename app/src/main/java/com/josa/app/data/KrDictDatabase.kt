@@ -137,7 +137,7 @@ class KrDictDatabase(context: Context) : DictLookup {
         var sensesJson = "[]"
         var conjJson = ""
         database.rawQuery(
-            "SELECT forms, detail_json, conj_json FROM entries WHERE id = ?",
+            "SELECT forms, senses_json, conj_json FROM entries WHERE id = ?",
             arrayOf(summary.id.toString())
         ).use { c ->
             if (c.moveToFirst()) {
@@ -166,7 +166,7 @@ class KrDictDatabase(context: Context) : DictLookup {
         private const val ASSET_NAME = "krdict.db"
         private const val PREFS_NAME = "josa_prefs"
         private const val KEY_DB_VERSION = "krdict_db_version"
-        private const val DB_ASSET_VERSION = 7
+        private const val DB_ASSET_VERSION = 8
 
         fun parseConjugations(json: String): List<Pair<String, String>> {
             if (json.isBlank()) return emptyList()

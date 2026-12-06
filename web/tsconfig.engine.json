@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "declaration": true,
+    "emitDeclarationOnly": true,
+    "outDir": "dist-engine",
+    "rootDir": "src"
+  },
+  "include": ["src/engine.ts", "src/inspector.ts", "src/sqljs.d.ts"]
+}
