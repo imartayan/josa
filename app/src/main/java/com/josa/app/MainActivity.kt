@@ -755,7 +755,7 @@ private fun JosaApp(
             if (analyzedSentence.isNotEmpty()) {
                 item {
                     TranslationCard(
-                        lang = lang,
+                        offlineSupported = translator.isSupported,
                         ready = translationReady,
                         downloading = isDownloadingTranslation,
                         expanded = translationExpanded,
@@ -1526,7 +1526,7 @@ private fun WordInspectorCard(
 
 @Composable
 private fun TranslationCard(
-    lang: DisplayLang,
+    offlineSupported: Boolean,
     ready: Boolean,
     downloading: Boolean,
     expanded: Boolean,
@@ -1541,6 +1541,25 @@ private fun TranslationCard(
             containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
         )
     ) {
+        if (!offlineSupported) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenPapago)
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Translate, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "Translate sentence in Papago ↗",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            return@Card
+        }
         Column {
             Row(
                 modifier = Modifier
@@ -1554,7 +1573,7 @@ private fun TranslationCard(
                     Icon(Icons.Default.Translate, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Sentence translation (KO → ${lang.label})",
+                        text = "Sentence translation",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1581,7 +1600,7 @@ private fun TranslationCard(
                             } else {
                                 Icon(Icons.Default.Download, null, Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Download offline KO→${lang.label} pack (~30 MB)")
+                                Text("Download offline translation pack (~30 MB)")
                             }
                         }
                     }

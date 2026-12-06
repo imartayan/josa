@@ -34,8 +34,8 @@ jobs:
           curl -fSL -o "app/libs/kiwi-android-${KIWI_VERSION}.aar" \
             "https://github.com/bab2min/Kiwi/releases/download/${KIWI_VERSION}/kiwi-android-${KIWI_VERSION}.aar"
 
-      - name: Test core & Android and build debug APK
-        run: ./gradlew :core:jvmTest :core:jsBrowserProductionLibraryDistribution :app:testDebugUnitTest :app:assembleDebug
+      - name: Test core & Android and build debug APKs
+        run: ./gradlew :core:jvmTest :core:jsBrowserProductionLibraryDistribution :app:testFullDebugUnitTest :app:testFossDebugUnitTest :app:assembleFullDebug :app:assembleFossDebug
 
       - name: Type-check and build web app and engine
         working-directory: web

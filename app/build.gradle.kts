@@ -14,8 +14,15 @@ fun signingProp(name: String): String? =
     System.getenv(name)?.takeIf { it.isNotBlank() }
         ?: localProps.getProperty(name)?.takeIf { it.isNotBlank() }
 
-// Derive versionName / versionCode from RELEASE_TAG (e.g. "v1.0.0" -> "1.0.0" / 10000)
-val tagName = System.getenv("RELEASE_TAG")?.removePrefix("v")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+// Derive versionName / versionCode from RELEASE_TAG or latest git tag (e.g. "v1.1.0" -> "1.1.0" / 10100)
+val gitTag = runCatching {
+    providers.exec {
+        commandLine("git", "describe", "--tags", "--abbrev=0")
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().trim()
+}.getOrNull()
+val tagName = (System.getenv("RELEASE_TAG")?.takeIf { it.isNotBlank() } ?: gitTag?.takeIf { it.isNotBlank() } ?: "1.0.0")
+    .removePrefix("v")
 val semverParts = tagName.split("-")[0].split(".").mapNotNull { it.toIntOrNull() }
 val computedVersionCode = if (semverParts.size >= 3) {
     semverParts[0] * 10000 + semverParts[1] * 100 + semverParts[2]
@@ -40,6 +47,21 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("full") {
+            dimension = "distribution"
+        }
+        create("foss") {
+            dimension = "distribution"
+        }
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     val releaseStorePath = signingProp("RELEASE_STORE_FILE")
@@ -99,9 +121,9 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
 
-    implementation("com.google.mlkit:translate:17.0.3")
+    "fullImplementation"("com.google.mlkit:translate:17.0.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
+    "fullImplementation"("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20260814")

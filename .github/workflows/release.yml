@@ -58,13 +58,13 @@ jobs:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
         run: printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$RUNNER_TEMP/release.jks"
 
-      - name: Run unit tests and build signed release APK
+      - name: Run unit tests and build signed release APKs
         env:
           RELEASE_STORE_FILE: ${{ runner.temp }}/release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew :core:jvmTest :core:jsBrowserProductionLibraryDistribution :app:testDebugUnitTest :app:assembleRelease
+        run: ./gradlew :core:jvmTest :core:jsBrowserProductionLibraryDistribution :app:testFullDebugUnitTest :app:testFossDebugUnitTest :app:assembleFullRelease :app:assembleFossRelease
 
       - name: Build reusable web engine artifact
         env:
@@ -80,7 +80,8 @@ jobs:
           TAG: ${{ env.RELEASE_TAG }}
           NOTES_FILE: ${{ runner.temp }}/release_notes.md
         run: |
-          cp app/build/outputs/apk/release/app-release.apk "Josa-${TAG}-arm64.apk"
+          cp app/build/outputs/apk/full/release/app-full-release.apk "Josa-${TAG}-arm64.apk"
+          cp app/build/outputs/apk/foss/release/app-foss-release.apk "Josa-${TAG}-foss-arm64.apk"
           python3 - <<'EOF'
           import os, re
           ver = os.environ["TAG"].lstrip("v")

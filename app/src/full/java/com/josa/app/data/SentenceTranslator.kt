@@ -14,6 +14,8 @@ import kotlinx.coroutines.withContext
 
 class SentenceTranslator {
 
+    val isSupported: Boolean = true
+
     private val enTranslator: Translator by lazy {
         Translation.getClient(
             TranslatorOptions.Builder()
