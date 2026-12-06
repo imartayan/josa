@@ -815,7 +815,7 @@ export function createSentenceInspector(
         el(
           'div',
           'hl-hint',
-          'Click any word above to inspect its breakdown (←/→ words, ↑/↓ sentences, Shift+↑/↓ entries).',
+          'Click any word above to inspect its breakdown (↑/↓ sentences, ←/→ words, Shift+↑/↓ entries).',
         ),
       );
     }

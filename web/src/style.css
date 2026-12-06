@@ -37,19 +37,23 @@ body {
 
 .brand {
   display: flex;
-  align-items: baseline;
-  gap: 12px;
+  align-items: center;
+  gap: 10px;
   flex-wrap: wrap;
+}
+
+.brand-icon {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .brand h1 {
   margin: 0;
   font-size: 1.25rem;
-}
-
-.brand .ko {
-  font-weight: 500;
-  color: var(--primary);
 }
 
 .status {
@@ -484,12 +488,28 @@ body {
 .help-dialog {
   width: min(480px, 92vw);
   max-height: 82vh;
-  padding: 16px;
+  padding: 16px 18px;
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 18px 48px rgba(15, 23, 42, 0.22);
+}
+
+.help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.help-head h2 {
+  margin: 0;
+  font-size: 17px;
+}
+
+.help-head .close-btn {
+  margin-right: -6px;
 }
 
 .help-dialog::backdrop {
@@ -528,12 +548,13 @@ body {
   flex-direction: column;
   gap: 14px;
   margin-top: 12px;
-  font-size: 0.88rem;
+  font-size: 13.5px;
+  line-height: 1.5;
 }
 
 .help-section h3 {
   margin: 0 0 4px;
-  font-size: 0.82rem;
+  font-size: 11.5px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   color: var(--muted);
@@ -556,13 +577,13 @@ body {
 }
 
 .help-note {
-  font-size: 0.8rem;
+  font-size: 12px;
   color: var(--muted);
 }
 
 .help-body kbd {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.78rem;
+  font-size: 11.5px;
   padding: 1px 5px;
   border: 1px solid var(--border);
   border-radius: 4px;

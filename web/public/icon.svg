@@ -1,6 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#1a4b7c"/>
-  <text x="256" y="292" text-anchor="middle" font-family="-apple-system, BlinkMacSystemFont, 'Noto Sans KR', sans-serif" font-size="188" font-weight="700" fill="#ffffff">조사</text>
-  <rect x="88" y="346" width="168" height="28" rx="14" fill="#60a5fa"/>
-  <rect x="256" y="346" width="168" height="28" rx="14" fill="#4ade80"/>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.45" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#eaf0f8"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g transform="translate(0 10)">
+    <circle cx="217" cy="116" r="7.5" fill="#60a5fa"/>
+    <circle cx="243" cy="116" r="7.5" fill="#f87171"/>
+    <circle cx="269" cy="116" r="7.5" fill="#4ade80"/>
+    <circle cx="295" cy="116" r="7.5" fill="#facc15"/>
+    <g fill="#163a63">
+      <rect x="108" y="160" width="120" height="24" rx="4"/>
+      <path d="M155 180 L181 180 C179 214 156 244 114 260 L102 238 C134 226 151 206 155 180 Z"/>
+      <path d="M181 180 L155 180 C157 214 180 244 222 260 L234 238 C202 226 185 206 181 180 Z"/>
+      <rect x="155" y="246" width="26" height="44" rx="2"/>
+      <rect x="94" y="280" width="148" height="25" rx="4"/>
+      <path d="M300 162 L327 162 C325 224 307 268 271 297 L256 277 C286 253 298 214 300 162 Z"/>
+      <path d="M320 202 L301 215 C313 248 329 275 352 292 L367 273 C346 258 331 233 320 202 Z"/>
+      <rect x="370" y="152" width="26" height="162" rx="4"/>
+      <rect x="390" y="220" width="32" height="24" rx="4"/>
+    </g>
+    <rect x="94" y="340" width="142" height="28" rx="14" fill="#60a5fa"/>
+    <rect x="246" y="340" width="96" height="28" rx="14" fill="#4ade80"/>
+    <rect x="352" y="340" width="66" height="28" rx="14" fill="#facc15"/>
+  </g>
 </svg>

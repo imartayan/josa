@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#1a4b7c" />
-    <title>Josa 조사 — Korean sentence breakdown</title>
+    <title>Josa — Korean sentence breakdown</title>
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" type="image/svg+xml" href="./icon.svg" />
     <link rel="apple-touch-icon" href="./icon-192.png" />
@@ -14,7 +14,8 @@
   <body>
     <header class="topbar">
       <div class="brand">
-        <h1>Josa <span class="ko">조사</span></h1>
+        <img src="./icon.svg" alt="" class="brand-icon" width="28" height="28" />
+        <h1>Josa</h1>
         <span id="status" class="status">Loading…</span>
       </div>
       <div class="topbar-actions">
@@ -76,9 +77,9 @@
     </dialog>
 
     <dialog id="help-dialog" class="help-dialog">
-      <div class="history-head">
+      <div class="help-head">
         <h2>Help</h2>
-        <button id="help-close-btn" class="close-btn" type="button" title="Close">✕</button>
+        <button id="help-close-btn" class="close-btn" type="button" aria-label="Close" title="Close">✕</button>
       </div>
       <div class="help-body">
         <div class="help-section">
@@ -118,11 +119,11 @@
         <div class="help-section">
           <h3>Shortcuts</h3>
           <p>
-            <kbd>Ctrl/Cmd</kbd> + <kbd>Enter</kbd> break down ·
-            <kbd>←</kbd> <kbd>→</kbd> step words ·
-            <kbd>↑</kbd> <kbd>↓</kbd> switch sentences ·
-            <kbd>Shift</kbd> + <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>Enter</kbd> step entries ·
-            <kbd>Esc</kbd> close dictionary entry
+            <kbd>Ctrl/Cmd</kbd>+<kbd>Enter</kbd> break down ·
+            <kbd>↑</kbd> <kbd>↓</kbd> sentences ·
+            <kbd>←</kbd> <kbd>→</kbd> words ·
+            <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> / <kbd>Enter</kbd> entries ·
+            <kbd>Esc</kbd> close
           </p>
         </div>
 
@@ -137,7 +138,8 @@
             Source code: <a href="https://github.com/imartayan/josa" target="_blank" rel="noopener">github.com/imartayan/josa</a>
           </p>
           <p class="help-note">
-            Dictionary data: National Institute of Korean Language (국립국어원), CC BY-SA 2.0 KR.
+            Dictionary data: National Institute of Korean Language (국립국어원),
+            <a href="https://creativecommons.org/licenses/by-sa/2.0/kr/" target="_blank" rel="noopener">CC BY-SA 2.0 KR</a>.
           </p>
         </div>
       </div>

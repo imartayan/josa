@@ -9,7 +9,7 @@ All notable changes to Josa are documented in this file.
 ### Added
 - Reusable `josa-engine` and `josa-inspector` web library artifacts (`josa-engine.mjs`, `josa-engine.d.ts`, `josa-inspector.mjs`, `josa-inspector.d.ts`, `josa-inspector.css`) with shared same-origin Cache API keys, batch analysis helpers, and a framework-free sentence inspector widget.
 - Related word chips (synonyms, antonyms, honorific/humble forms, and related entries from KRDict `SenseRelation`) and clickable Hanja character families with detail back navigation on both web and Android.
-- Zero-permission `foss` Android build variant (`Josa-*-foss-arm64.apk`) with no ML Kit or Play Services dependencies (uses direct Papago link).
+- Zero-permission `foss` Android build variant (`Josa-*-foss-arm64.apk`) with no ML Kit, Play Services, or external translation links.
 
 ### Changed
 - Open clicked KRDict example sentences in a popup breakdown instead of replacing the current query (web and Android).

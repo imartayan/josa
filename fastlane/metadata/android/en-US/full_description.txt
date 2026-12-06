@@ -1,0 +1,12 @@
+Josa (조사: "particle" and "investigation") breaks Korean sentences down into words, stems, particles and endings, completely offline.
+
+Paste, speak or share any Korean text from another app to get:
+- Color-coded underlines for nouns, verbs, adjectives, modifiers, particles and endings, with striped underlines on fused syllables
+- Word-by-word inspector with dictionary forms, short grammar glosses and multi-word grammar patterns (-어 주다, -고 싶다, -을 수 있다...)
+- Full offline KRDict dictionary popups with definitions, pronunciation, level stars, 4-form beginner conjugation tables, synonyms/antonyms, clickable Hanja character families and folded example sentences
+- Recursive example breakdown popups so exploring an example never loses your original sentence
+- Sentence-by-sentence navigation for multi-sentence passages
+- System offline text-to-speech pronunciation at normal and 0.7x speed
+- Local sentence history with stars and JSON export/import
+
+Everything runs on-device with zero permissions, no network access, no accounts and no trackers. Powered by Kiwi (Apache 2.0) and the National Institute of Korean Language KRDict (CC BY-SA 2.0 KR).

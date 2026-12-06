@@ -1,11 +1,11 @@
-# Josa
+# <img src="web/public/icon.svg" alt="Josa" width="42" align="absmiddle"> Josa
 
 <a href="https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22com.josa.app%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Fimartayan%2Fjosa%22%2C%22author%22%3A%22imartayan%22%2C%22name%22%3A%22Josa%22%7D"><img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54"></a>
 
 Offline Korean sentence breakdown app for Android and the web, powered by [Kiwi](https://github.com/bab2min/Kiwi) and [한국어기초사전 (KRDict)](https://krdict.korean.go.kr). *조사* means both "particle" (은/는, 이/가, 을/를) and "investigation".
 
 - **Web:** [imartayan.github.io/josa](https://imartayan.github.io/josa/) (installable PWA, supports `?q=...` URL queries)
-- **Android:** APK on [GitHub Releases](https://github.com/imartayan/josa/releases) (arm64, works with [Obtainium](https://github.com/ImranR98/Obtainium))
+- **Android:** `full` and zero-permission `foss` APKs on [GitHub Releases](https://github.com/imartayan/josa/releases) (arm64, works with [Obtainium](https://github.com/ImranR98/Obtainium))
 
 Paste, speak or share Korean text to get:
 
@@ -57,8 +57,8 @@ npm run dev
 Requires JDK 21 and the Android SDK (`minSdk 26`, `arm64-v8a`, [Jetpack Compose](https://developer.android.com/compose)).
 
 ```bash
-./gradlew :core:jvmTest :app:testDebugUnitTest :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew :core:jvmTest :app:testFullDebugUnitTest :app:testFossDebugUnitTest :app:assembleFullDebug :app:assembleFossDebug
+adb install -r app/build/outputs/apk/full/debug/app-full-debug.apk
 ```
 
 ## License
