@@ -548,6 +548,7 @@ export function createSentenceInspector(
   function hideDetail() {
     detailSeq++;
     activeDetailEntryId = -1;
+    focusedPieceIdx = -1;
     activeDetail = null;
     detailHistory = [];
     detailPane.classList.add('ji-hidden');
@@ -565,8 +566,8 @@ export function createSentenceInspector(
     const words = breakdowns[selectedSplit]?.words ?? [];
     if (wordIdx < 0 || wordIdx >= words.length) return;
     selectedWordIdx = wordIdx;
-    focusedPieceIdx = pieceIdx;
     hideDetail();
+    focusedPieceIdx = pieceIdx;
     updateWordHighlight();
     renderWordPane();
     if (notify) {
@@ -776,7 +777,7 @@ export function createSentenceInspector(
       btn.title = seg.items
         .map((it) => `${it.piece.term}${it.piece.meaning ? ` — ${it.piece.meaning}` : ''}`)
         .join(' + ');
-      btn.onclick = () => selectWord(seg.wordIdx, primary.pieceIdx);
+      btn.onclick = () => selectWord(seg.wordIdx);
       wrap.appendChild(btn);
       cursor = seg.end;
     }
