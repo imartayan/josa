@@ -34,6 +34,15 @@ class SentenceTranslator {
         )
     }
 
+    private val enToKoTranslator: Translator by lazy {
+        Translation.getClient(
+            TranslatorOptions.Builder()
+                .setSourceLanguage(TranslateLanguage.ENGLISH)
+                .setTargetLanguage(TranslateLanguage.KOREAN)
+                .build()
+        )
+    }
+
     private fun targetCode(lang: DisplayLang): String =
         if (lang == DisplayLang.FR) TranslateLanguage.FRENCH else TranslateLanguage.ENGLISH
 
@@ -63,8 +72,14 @@ class SentenceTranslator {
         runCatching { translatorFor(lang).translate(text).await() }.getOrNull()
     }
 
+    suspend fun translateEnglishToKorean(text: String): String? = withContext(Dispatchers.IO) {
+        if (!isReady(DisplayLang.EN)) return@withContext null
+        runCatching { enToKoTranslator.translate(text).await() }.getOrNull()
+    }
+
     fun close() {
         try { enTranslator.close() } catch (_: Exception) {}
         try { frTranslator.close() } catch (_: Exception) {}
+        try { enToKoTranslator.close() } catch (_: Exception) {}
     }
 }

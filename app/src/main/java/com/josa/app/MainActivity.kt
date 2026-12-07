@@ -10,6 +10,7 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -71,6 +73,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -135,7 +138,21 @@ private val SAMPLE_SENTENCES = listOf(
     "한국어를 열심히 공부하고 있어요.",
     "주말에 친구를 만났어요. 같이 김치찌개를 먹었는데 정말 맛있었어요. 다음 주에도 또 만나고 싶어요."
 )
+private val SAMPLE_EN_SENTENCES = listOf(
+    "I ate kimchi stew with a friend yesterday.",
+    "Where is the nearest subway station?",
+    "I want to study Korean every day."
+)
 private val SAMPLE_KEYS = SAMPLE_SENTENCES.map(HistoryStore::normKey).toSet()
+private val SAMPLE_EN_KEYS = SAMPLE_EN_SENTENCES.map(HistoryStore::normKey).toSet()
+
+private enum class InputLang { KO, EN }
+
+private fun containsHangul(text: String): Boolean =
+    text.any { it in '\uAC00'..'\uD7A3' || it in '\u3131'..'\u318E' || it in '\u1100'..'\u11FF' }
+
+private fun containsLatin(text: String): Boolean =
+    text.any { it in 'A'..'Z' || it in 'a'..'z' }
 
 private sealed interface PopupPage {
     data class Detail(val detail: DictDetail) : PopupPage
@@ -268,6 +285,7 @@ private fun JosaApp(
 
     var lang by remember { mutableStateOf(initialLang) }
     var hasFrench by remember { mutableStateOf(false) }
+    var inputLang by remember { mutableStateOf(InputLang.KO) }
     var input by remember { mutableStateOf(SAMPLE_SENTENCES.first()) }
     var examplesExpanded by remember { mutableStateOf(false) }
     var engineStatus by remember { mutableStateOf("Loading Kiwi & KRDict…") }
@@ -283,6 +301,7 @@ private fun JosaApp(
     var analyzedSentence by remember { mutableStateOf("") }
 
     var translationReady by remember { mutableStateOf(false) }
+    var enToKoReady by remember { mutableStateOf(false) }
     var isDownloadingTranslation by remember { mutableStateOf(false) }
     var translationText by remember { mutableStateOf<String?>(null) }
     var translationExpanded by remember { mutableStateOf(false) }
@@ -418,17 +437,48 @@ private fun JosaApp(
             translationText = null
             return
         }
+        val shouldTranslateEn = translator.isSupported &&
+            !containsHangul(trimmed) &&
+            (inputLang == InputLang.EN || containsLatin(trimmed))
+
         isAnalyzing = true
         errorMessage = null
         scope.launch {
+            val koreanText = if (shouldTranslateEn) {
+                if (!enToKoReady) {
+                    isDownloadingTranslation = true
+                    val dlOutcome = runCatching { translator.download(DisplayLang.EN) }
+                    isDownloadingTranslation = false
+                    if (dlOutcome.isFailure) {
+                        errorMessage = "Offline translation pack download failed: ${dlOutcome.exceptionOrNull()?.message}"
+                        isAnalyzing = false
+                        return@launch
+                    }
+                    enToKoReady = true
+                    if (lang == DisplayLang.EN) translationReady = true
+                }
+                val translated = translator.translateEnglishToKorean(trimmed)?.trim()
+                if (translated.isNullOrEmpty()) {
+                    errorMessage = "Could not translate English to Korean"
+                    isAnalyzing = false
+                    return@launch
+                }
+                translated
+            } else {
+                trimmed
+            }
+
             val splitOutcome = runCatching {
                 withContext(Dispatchers.Default) {
-                    kiwi.splitIntoSents(trimmed)
+                    kiwi.splitIntoSents(koreanText)
                 }
             }
             splitOutcome.onSuccess { split ->
-                if (recordHistory && HistoryStore.normKey(trimmed) !in SAMPLE_KEYS) {
-                    historyItems = withContext(Dispatchers.IO) { history.record(trimmed) }
+                if (recordHistory &&
+                    HistoryStore.normKey(trimmed) !in SAMPLE_KEYS &&
+                    HistoryStore.normKey(trimmed) !in SAMPLE_EN_KEYS
+                ) {
+                    historyItems = withContext(Dispatchers.IO) { history.record(koreanText) }
                 }
                 sentences = split
                 activeSentenceIdx = 0
@@ -473,6 +523,7 @@ private fun JosaApp(
             engineStatus = "Offline ready (Kiwi ${ms} ms)"
             Log.i("Josa", "Engine ready: Kiwi loaded in ${ms} ms (hasFrench=$fr)")
             translationReady = translator.isReady(lang)
+            enToKoReady = translator.isReady(DisplayLang.EN)
             runAnalysis(input, recordHistory = HistoryStore.normKey(input) !in SAMPLE_KEYS)
         }.onFailure { err ->
             Log.e("Josa", "Engine init failed", err)
@@ -554,30 +605,106 @@ private fun JosaApp(
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
+                        if (translator.isSupported) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                InputLangToggle(
+                                    selected = inputLang,
+                                    onSelect = { next ->
+                                        if (next != inputLang) {
+                                            val key = HistoryStore.normKey(input.trim())
+                                            if (next == InputLang.EN && key in SAMPLE_KEYS) input = ""
+                                            if (next == InputLang.KO && key in SAMPLE_EN_KEYS) input = ""
+                                            inputLang = next
+                                        }
+                                    }
+                                )
+                                if (!enToKoReady || isDownloadingTranslation) {
+                                    IconButton(
+                                        enabled = !isDownloadingTranslation,
+                                        onClick = {
+                                            isDownloadingTranslation = true
+                                            scope.launch {
+                                                val ok = runCatching { translator.download(DisplayLang.EN) }.isSuccess
+                                                if (ok) {
+                                                    enToKoReady = true
+                                                    if (lang == DisplayLang.EN) {
+                                                        translationReady = true
+                                                        if (analyzedSentence.isNotEmpty()) {
+                                                            translationText = translator.translate(analyzedSentence, lang)
+                                                        }
+                                                    }
+                                                }
+                                                isDownloadingTranslation = false
+                                                Toast.makeText(
+                                                    context,
+                                                    if (ok) "Offline translation ready" else "Download failed — check internet connection",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        if (isDownloadingTranslation) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        } else {
+                                            Icon(
+                                                Icons.Outlined.CloudDownload,
+                                                contentDescription = "Download offline translation pack",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         OutlinedTextField(
                             value = input,
                             onValueChange = { input = it },
                             modifier = Modifier.fillMaxWidth(),
-                            placeholder = { Text("Paste a Korean sentence…") },
+                            placeholder = {
+                                Text(
+                                    if (inputLang == InputLang.EN) {
+                                        "Type or speak English…"
+                                    } else {
+                                        "Paste a Korean sentence…"
+                                    }
+                                )
+                            },
                             maxLines = 4,
                             trailingIcon = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     IconButton(
                                         onClick = {
+                                            val speechLocale = if (inputLang == InputLang.EN) "en-US" else "ko-KR"
+                                            val speechPrompt = if (inputLang == InputLang.EN) "Speak English…" else "Speak Korean…"
                                             val speechIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                                 putExtra(
                                                     RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                                                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                                                 )
-                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ko-KR")
-                                                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak Korean…")
+                                                putExtra(RecognizerIntent.EXTRA_LANGUAGE, speechLocale)
+                                                putExtra(RecognizerIntent.EXTRA_PROMPT, speechPrompt)
                                             }
                                             runCatching { speechLauncher.launch(speechIntent) }
                                                 .onFailure { errorMessage = "No speech recognizer available on this device" }
                                         },
                                         modifier = Modifier.size(36.dp)
                                     ) {
-                                        Icon(Icons.Default.Mic, contentDescription = "Speak Korean")
+                                        Icon(
+                                            Icons.Default.Mic,
+                                            contentDescription = if (inputLang == InputLang.EN) "Speak English" else "Speak Korean"
+                                        )
                                     }
                                     if (input.isNotEmpty()) {
                                         IconButton(
@@ -596,6 +723,7 @@ private fun JosaApp(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val activeSamples = if (inputLang == InputLang.EN) SAMPLE_EN_SENTENCES else SAMPLE_SENTENCES
                             Box {
                                 OutlinedButton(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -608,7 +736,7 @@ private fun JosaApp(
                                     expanded = examplesExpanded,
                                     onDismissRequest = { examplesExpanded = false }
                                 ) {
-                                    SAMPLE_SENTENCES.forEach { sample ->
+                                    activeSamples.forEach { sample ->
                                         DropdownMenuItem(
                                             text = {
                                                 Text(
@@ -644,21 +772,25 @@ private fun JosaApp(
                             }
                             Spacer(Modifier.weight(1f))
                             Button(
-                                enabled = engineReady && !isAnalyzing && input.isNotBlank(),
+                                enabled = engineReady && !isAnalyzing && !isDownloadingTranslation && input.isNotBlank(),
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 onClick = { runAnalysis(input) }
                             ) {
-                                if (isAnalyzing) {
+                                if (isAnalyzing || isDownloadingTranslation) {
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
-                                        color = MaterialTheme.colorScheme.onPrimary
+                                        color = LocalContentColor.current
                                     )
                                 } else {
-                                    Icon(Icons.Default.Search, null, Modifier.size(16.dp))
+                                    Icon(
+                                        if (inputLang == InputLang.EN) Icons.Default.Translate else Icons.Default.Search,
+                                        null,
+                                        Modifier.size(16.dp)
+                                    )
                                 }
                                 Spacer(Modifier.width(4.dp))
-                                Text("Break down")
+                                Text(if (inputLang == InputLang.EN) "Translate" else "Break down")
                             }
                         }
                     }
@@ -773,6 +905,7 @@ private fun JosaApp(
                                 runCatching { translator.download(lang) }
                                     .onSuccess {
                                         translationReady = true
+                                        if (lang == DisplayLang.EN) enToKoReady = true
                                         translationText = translator.translate(analyzedSentence, lang)
                                     }
                                     .onFailure { err ->
@@ -1519,6 +1652,43 @@ private fun WordInspectorCard(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun InputLangToggle(
+    selected: InputLang,
+    onSelect: (InputLang) -> Unit
+) {
+    Surface(
+        color = Color(0xFFF1F5F9),
+        shape = RoundedCornerShape(99.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf(InputLang.KO to "한국어", InputLang.EN to "English").forEach { (mode, label) ->
+                val active = selected == mode
+                Surface(
+                    color = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    shape = RoundedCornerShape(99.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(99.dp))
+                        .clickable { onSelect(mode) }
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
         }
     }
 }

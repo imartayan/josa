@@ -11,5 +11,7 @@ class SentenceTranslator {
 
     suspend fun translate(text: String, lang: DisplayLang): String? = null
 
+    suspend fun translateEnglishToKorean(text: String): String? = null
+
     fun close() {}
 }

@@ -4,6 +4,9 @@ All notable changes to Josa are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- English-to-Korean input mode (`한국어 | English` toggle, English voice input, auto-detection of English text, and borderless offline pack download icon) in the Android `full` flavor.
+
 ## [1.1.0] - 2026-12-06
 
 ### Added
