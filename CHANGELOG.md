@@ -4,6 +4,8 @@ All notable changes to Josa are documented in this file.
 
 ## [Unreleased]
 
+## [1.1.3] - 2026-12-15
+
 ### Changed
 - Update [Kiwi](https://github.com/bab2min/Kiwi) to v0.26.0: better proper nouns and compound words, fixes `어제` read as `어 저의`, keeps trailing emojis in their sentence. The model is about 17 MB larger and loads a bit slower.
 
