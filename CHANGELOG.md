@@ -4,6 +4,13 @@ All notable changes to Josa are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- Update [Kiwi](https://github.com/bab2min/Kiwi) to v0.26.0: better proper nouns and compound words, fixes `어제` read as `어 저의`, keeps trailing emojis in their sentence. The model is about 17 MB larger and loads a bit slower.
+
+### Fixed
+- Android: re-extract the dictionary when the extracted copy is empty, instead of failing at startup with "no such table: meta".
+- Web: clear the stale morpheme focus border when clicking a sentence or closing the detail view.
+
 ## [1.1.2] - 2026-12-07
 
 ### Added

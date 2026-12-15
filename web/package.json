@@ -10,7 +10,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "kiwi-nlp": "^0.25.0",
+    "kiwi-nlp": "^0.26.0",
     "sql.js": "^1.13.0"
   },
   "devDependencies": {

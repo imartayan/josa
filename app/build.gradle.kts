@@ -110,7 +110,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    implementation(files("libs/kiwi-android-v0.25.0.aar"))
+    implementation(files("libs/kiwi-android-v0.26.0.aar"))
 
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.core:core-ktx:1.19.1")

@@ -33,9 +33,7 @@ class KrDictDatabase(context: Context) : DictLookup {
     private fun ensureExtracted(): File {
         val dbFile = appContext.getDatabasePath(DB_NAME)
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        if (dbFile.exists() && prefs.getInt(KEY_DB_VERSION, 0) == DB_ASSET_VERSION) {
-            return dbFile
-        }
+        if (isExtractedDbCurrent(dbFile, prefs.getInt(KEY_DB_VERSION, 0))) return dbFile
         dbFile.parentFile?.mkdirs()
         val tmp = File(dbFile.parentFile, "$DB_NAME.tmp")
         appContext.assets.open(ASSET_NAME).use { src ->
@@ -241,7 +239,11 @@ class KrDictDatabase(context: Context) : DictLookup {
         private const val ASSET_NAME = "krdict.db"
         private const val PREFS_NAME = "josa_prefs"
         private const val KEY_DB_VERSION = "krdict_db_version"
-        private const val DB_ASSET_VERSION = 9
+        internal const val DB_ASSET_VERSION = 9
+
+        // An empty file (interrupted or bad extraction) must be re-extracted, not opened.
+        internal fun isExtractedDbCurrent(dbFile: File, storedVersion: Int): Boolean =
+            dbFile.length() > 0 && storedVersion == DB_ASSET_VERSION
 
         fun parseConjugations(json: String): List<Pair<String, String>> {
             if (json.isBlank()) return emptyList()

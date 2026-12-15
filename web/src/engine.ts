@@ -2,7 +2,7 @@ import { KiwiBuilder, type Kiwi } from 'kiwi-nlp';
 import initSqlJs, { type Database } from 'sql.js';
 import { JsDictSummary, JsRawToken, analyzeTokens } from 'josa-core';
 
-export const MODEL_CACHE = 'josa-kiwi-v0.25.0';
+export const MODEL_CACHE = 'josa-kiwi-v0.26.0';
 export const DB_CACHE = 'josa-krdict-v10';
 export const DB_SCHEMA_VERSION = 1;
 

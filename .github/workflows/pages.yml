@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KIWI_VERSION: v0.25.0
+  KIWI_VERSION: v0.26.0
 
 jobs:
   build:
