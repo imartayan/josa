@@ -4,6 +4,8 @@ All notable changes to Josa are documented in this file.
 
 ## [Unreleased]
 
+## [1.1.4] - 2026-12-31
+
 ### Added
 - Android: open web app links (`imartayan.github.io/josa/?q=...`) offline in the app. Enable them once in Settings > Apps > Josa > Open by default > Add link.
 
