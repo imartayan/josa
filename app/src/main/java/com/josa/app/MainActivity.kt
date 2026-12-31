@@ -232,6 +232,7 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)?.trim()
             Intent.ACTION_PROCESS_TEXT ->
                 intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()?.trim()
+            Intent.ACTION_VIEW -> intent.data?.getQueryParameter("q")?.trim()
             else -> null
         }?.takeIf { it.isNotEmpty() }
     }

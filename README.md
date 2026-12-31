@@ -15,7 +15,7 @@ Paste, speak or share Korean text to get:
 - system offline text-to-speech pronunciation for sentences (normal and 0.7x speed), words and dictionary entries
 - sentence history with stars, filtering and JSON export/import (compatible between Android and web)
 - on the web: installable PWA that caches the app shell, Kiwi model and dictionary for offline use
-- on Android: share or select text in any app ("Break down"), Korean voice input via system speech recognition, and optional spoiler-free offline sentence translation via [Google ML Kit](https://developers.google.com/ml-kit/language/translation/android)
+- on Android: share or select text in any app ("Break down"), open web app `?q=` links offline (enable them in Settings > Apps > Josa > Open by default), Korean voice input via system speech recognition, and optional spoiler-free offline sentence translation via [Google ML Kit](https://developers.google.com/ml-kit/language/translation/android)
 
 ## Build
 
