@@ -16,6 +16,7 @@ permissions:
 
 env:
   KIWI_VERSION: v0.26.0
+  KRDICT_COMMIT: 42c0d01889f34536e9cf94fe57f62bd2055b1bde
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
@@ -39,10 +40,13 @@ jobs:
 
       - name: Build KRDict SQLite database
         run: |
-          git clone --depth 1 --filter=blob:none --sparse https://github.com/spellcheck-ko/korean-dict-nikl.git "$RUNNER_TEMP/korean-dict-nikl"
-          git -C "$RUNNER_TEMP/korean-dict-nikl" sparse-checkout set krdict
+          D="$RUNNER_TEMP/korean-dict-nikl"
+          git init -q "$D"
+          git -C "$D" sparse-checkout set krdict
+          git -C "$D" fetch -q --depth 1 --filter=blob:none https://github.com/spellcheck-ko/korean-dict-nikl.git "$KRDICT_COMMIT"
+          git -C "$D" checkout -q FETCH_HEAD
           python3 build_db.py \
-            --xml-dir "$RUNNER_TEMP/korean-dict-nikl/krdict" \
+            --xml-dir "$D/krdict" \
             --out app/src/main/assets/krdict.db
 
       - name: Fetch Kiwi Android AAR and model
