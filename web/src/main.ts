@@ -1,5 +1,5 @@
 import type { DictSummary, EntryDetail, Lang } from './engine';
-import { createSentenceInspector } from './inspector';
+import { createSentenceInspector, setCustomSpeaker, speakKorean } from './inspector';
 import { isTranslatorCached } from './translator';
 
 interface HistoryItem {
@@ -50,6 +50,9 @@ const historyImportInput = $<HTMLInputElement>('history-import-input');
 const helpBtn = $<HTMLButtonElement>('help-btn');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
+const voicePickerRow = $('voice-picker-row');
+const voiceSelect = $<HTMLSelectElement>('voice-select');
+const voiceTestBtn = $<HTMLButtonElement>('voice-test-btn');
 const exampleDialog = $<HTMLDialogElement>('example-dialog');
 const exampleBackBtn = $<HTMLButtonElement>('example-back-btn');
 const exampleCloseBtn = $<HTMLButtonElement>('example-close-btn');
@@ -59,6 +62,9 @@ const initialQuery = new URLSearchParams(window.location.search).get('q')?.trim(
 if (initialQuery) inputEl.value = initialQuery;
 
 let ready = false;
+let desktopMode = false;
+let pendingIncomingQuery = '';
+let selectedVoiceId = '';
 let lang: Lang = 'en';
 let reqId = 0;
 let pendingExampleReqId = -1;
@@ -430,7 +436,7 @@ function startTranslatorWorker() {
       translationDownloadBtn.classList.toggle('hidden', translatorReady);
     }
   };
-  tw.postMessage({ type: 'init', baseUrl });
+  tw.postMessage({ type: 'init', baseUrl, cache: !desktopMode });
 }
 
 translationDownloadBtn.onclick = () => startTranslatorWorker();
@@ -566,7 +572,13 @@ worker.onmessage = (ev: MessageEvent) => {
     analyzeBtn.disabled = false;
     statusEl.textContent = `Offline ready · ${msg.entryCount.toLocaleString()} entries · loaded in ${(msg.loadMs / 1000).toFixed(1)}s`;
     if (msg.hasFrench) langToggle.classList.remove('hidden');
-    requestAnalyze(inputEl.value, Boolean(initialQuery));
+    if (pendingIncomingQuery) {
+      inputEl.value = pendingIncomingQuery;
+      pendingIncomingQuery = '';
+      requestAnalyze(inputEl.value, true);
+    } else {
+      requestAnalyze(inputEl.value, Boolean(initialQuery));
+    }
   } else if (msg.type === 'passage' || msg.type === 'analyzed') {
     if (msg.type === 'analyzed' && msg.id === pendingExampleReqId) {
       pendingExampleReqId = -1;
@@ -770,20 +782,114 @@ exampleDialog.addEventListener('close', () => {
   exampleInspector.clear();
 });
 
+interface DesktopCapabilities {
+  desktop?: boolean;
+  nativeTts?: boolean;
+  ttsVoices?: { id: string; label: string }[];
+  translatorCached?: boolean;
+  pendingQuery?: string;
+}
+
+const VOICE_KEY = 'josa-tts-voice';
+
+function setupNativeTts(voices: { id: string; label: string }[]) {
+  let saved = '';
+  try {
+    saved = localStorage.getItem(VOICE_KEY) || '';
+  } catch {
+    // Ignore storage errors.
+  }
+  selectedVoiceId = voices.some((v) => v.id === saved) ? saved : (voices[0]?.id ?? '');
+  setCustomSpeaker((text, slow) => {
+    fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, slow, voice: selectedVoiceId || undefined }),
+    }).catch(() => {});
+    return true;
+  });
+  if (voices.length > 0) {
+    voiceSelect.replaceChildren();
+    for (const v of voices) {
+      const opt = document.createElement('option');
+      opt.value = v.id;
+      opt.textContent = v.label;
+      if (v.id === selectedVoiceId) opt.selected = true;
+      voiceSelect.appendChild(opt);
+    }
+    voiceSelect.onchange = () => {
+      selectedVoiceId = voiceSelect.value;
+      try {
+        localStorage.setItem(VOICE_KEY, selectedVoiceId);
+      } catch {
+        // Ignore storage errors.
+      }
+    };
+    voiceTestBtn.onclick = () => {
+      speakKorean('안녕하세요. 한국어 발음 테스트입니다.', false);
+    };
+    voicePickerRow.classList.remove('hidden');
+  }
+}
+
+(window as unknown as { __josaOpenQuery?: (text: string) => void }).__josaOpenQuery = (
+  text: string,
+) => {
+  const clean = text.trim();
+  if (!clean) return;
+  if (historyDialog.open) historyDialog.close();
+  if (helpDialog.open) helpDialog.close();
+  if (exampleDialog.open) exampleDialog.close();
+  inputEl.value = clean;
+  if (ready) {
+    requestAnalyze(clean, true);
+  } else {
+    pendingIncomingQuery = clean;
+  }
+};
+
 renderSamples();
 const baseUrl = new URL('./', window.location.href).href;
-worker.postMessage({ type: 'init', baseUrl });
-isTranslatorCached().then((hit) => {
-  translatorCached = hit;
-  if (translationCard.open && hit && !translatorReady && !translatorLoading) {
-    startTranslatorWorker();
-  } else {
-    renderTranslationBox();
-  }
-});
 
-const isDev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
-if ('serviceWorker' in navigator && !isDev) {
-  navigator.serviceWorker.register(new URL('sw.js', baseUrl)).catch(() => {});
+async function boot() {
+  let caps: DesktopCapabilities | null = null;
+  try {
+    const resp = await fetch('/api/capabilities');
+    if (resp.ok && resp.headers.get('content-type')?.includes('application/json')) {
+      caps = (await resp.json()) as DesktopCapabilities;
+    }
+  } catch {
+    // Normal web mode (no local desktop server).
+  }
+
+  if (caps?.desktop) {
+    desktopMode = true;
+    if (caps.nativeTts) setupNativeTts(caps.ttsVoices ?? []);
+    if (caps.pendingQuery && !initialQuery) {
+      inputEl.value = caps.pendingQuery;
+      pendingIncomingQuery = caps.pendingQuery;
+    }
+    translatorCached = Boolean(caps.translatorCached);
+    worker.postMessage({ type: 'init', baseUrl, cache: false });
+    renderTranslationBox();
+    return;
+  }
+
+  worker.postMessage({ type: 'init', baseUrl });
+  isTranslatorCached().then((hit) => {
+    translatorCached = hit;
+    if (translationCard.open && hit && !translatorReady && !translatorLoading) {
+      startTranslatorWorker();
+    } else {
+      renderTranslationBox();
+    }
+  });
+
+  const isDev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
+  if ('serviceWorker' in navigator && !isDev) {
+    navigator.serviceWorker.register(new URL('sw.js', baseUrl)).catch(() => {});
+  }
+  navigator.storage?.persist?.().catch(() => {});
 }
-navigator.storage?.persist?.().catch(() => {});
+
+void boot();

@@ -17,8 +17,11 @@ app/src/main/assets/kiwi_model/
 app/src/main/assets/krdict.db
 web/node_modules/
 web/dist/
+web/dist-desktop/
 web/dist-engine/
 web/public/kiwi_model/
 web/public/data/
 web/public/wasm/
 web/public/bergamot/
+desktop/target/
+desktop/gen/

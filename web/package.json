@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:desktop": "vite build --config vite.desktop.config.ts && node --input-type=module -e \"import fs from 'node:fs'; fs.mkdirSync('dist-desktop/wasm', { recursive: true }); for (const f of ['kiwi-wasm.wasm', 'sql-wasm.wasm']) fs.copyFileSync('public/wasm/' + f, 'dist-desktop/wasm/' + f); for (const f of ['icon.svg', 'icon-192.png', 'icon-512.png']) fs.copyFileSync('public/' + f, 'dist-desktop/' + f);\"",
     "build:engine": "vite build --config vite.engine.config.ts && vite build --config vite.inspector.config.ts && tsc -p tsconfig.engine.json && node scripts/pack-engine-types.mjs",
     "preview": "vite preview"
   },

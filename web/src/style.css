@@ -658,6 +658,24 @@ body {
   margin: 4px 0;
 }
 
+.voice-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 8px;
+  font-size: 0.88rem;
+}
+
+.voice-select {
+  font: inherit;
+  font-size: 0.85rem;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+}
+
 .help-links a,
 .help-section a {
   color: var(--primary);

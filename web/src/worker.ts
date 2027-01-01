@@ -15,9 +15,10 @@ self.onmessage = async (ev: MessageEvent) => {
   const msg = ev.data;
   try {
     if (msg.type === 'init') {
-      await cleanLegacyJosaCaches();
+      if (msg.cache !== false) await cleanLegacyJosaCaches();
       engine = await initEngine({
         baseUrl: msg.baseUrl,
+        cache: msg.cache,
         onProgress: (p) => post({ type: 'progress', ...p }),
       });
       post({

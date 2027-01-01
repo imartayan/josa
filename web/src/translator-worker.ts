@@ -11,6 +11,7 @@ self.onmessage = async (ev: MessageEvent) => {
       if (!translator) {
         translator = await initTranslator({
           baseUrl: msg.baseUrl,
+          cache: msg.cache,
           onProgress: (p) => post({ type: 'progress', ...p }),
         });
       }

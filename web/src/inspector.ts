@@ -111,10 +111,19 @@ function findKoreanVoice(): SpeechSynthesisVoice | null {
   );
 }
 
+export type SpeakHandler = (text: string, slow: boolean) => boolean;
+
+let customSpeaker: SpeakHandler | null = null;
+
+export function setCustomSpeaker(fn: SpeakHandler | null): void {
+  customSpeaker = fn;
+}
+
 export function speakKorean(text: string, slow = false): boolean {
-  if (!hasTts) return false;
   const clean = text.trim().replace(/^-+|-+$/g, '');
   if (!clean) return false;
+  if (customSpeaker) return customSpeaker(clean, slow);
+  if (!hasTts) return false;
   const koVoice = findKoreanVoice();
   if (!koVoice) return false;
 
