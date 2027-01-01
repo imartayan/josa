@@ -63,6 +63,7 @@ jobs:
         run: ./gradlew :core:jsBrowserProductionLibraryDistribution
 
       - name: Typecheck and build thin desktop web bundle
+        shell: bash
         working-directory: web
         run: |
           npm ci
