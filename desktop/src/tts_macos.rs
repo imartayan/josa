@@ -9,7 +9,8 @@ use objc2_foundation::{NSArray, NSString};
 use tauri::{AppHandle, Wry};
 
 const DEFAULT_RATE: f32 = 0.50;
-const SLOW_RATE: f32 = 0.38;
+// AVSpeechUtterance rate is non-linear (0.0 ~= 0.5x, 0.50 = 1.0x), so 0.28 ~= 0.7x.
+const SLOW_RATE: f32 = 0.28;
 const AV_SPEECH_BOUNDARY_IMMEDIATE: isize = 0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

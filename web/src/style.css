@@ -313,10 +313,10 @@ body {
 }
 
 .web-translation-box {
-  grid-column: 1 / -1;
+  grid-column: 1;
   background: #eef4fc;
   border: 1px solid #dbe7f7;
-  border-radius: var(--radius);
+  border-radius: 12px;
   padding: 10px 14px;
 }
 
@@ -721,7 +721,8 @@ body {
 
   .left-pane,
   .right-pane,
-  .layout > .papago-bar {
+  .layout > .papago-bar,
+  .web-translation-box {
     grid-column: 1;
     grid-row: auto;
   }

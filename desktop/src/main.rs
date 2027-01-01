@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[cfg(target_os = "macos")]
+mod services_macos;
+#[cfg(target_os = "macos")]
 mod tts_macos;
 
 use std::fs::{self, File};
@@ -122,6 +124,18 @@ fn main() {
 
             if let Err(err) = app.global_shortcut().register(CLIPBOARD_SHORTCUT) {
                 eprintln!("Could not register global shortcut {CLIPBOARD_SHORTCUT}: {err}");
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                let handle_for_services = app.handle().clone();
+                let ctx_for_services = ctx.clone();
+                services_macos::register(app.handle(), move |text| {
+                    if let Ok(mut pending) = ctx_for_services.pending_query.lock() {
+                        *pending = Some(text.clone());
+                    }
+                    dispatch_query(&handle_for_services, &text);
+                });
             }
 
             let server = Server::http(("127.0.0.1", PORT))
