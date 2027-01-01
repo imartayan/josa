@@ -132,6 +132,7 @@ export interface InitOptions {
   modelBaseUrl?: string;
   dbUrl?: string;
   wasmBaseUrl?: string;
+  cache?: boolean;
   onProgress?: (progress: InitProgress) => void;
 }
 
@@ -185,10 +186,12 @@ async function fetchCached(
   cacheName: string,
   cachePath: string,
   fetchUrl: string,
-  onChunk: ChunkCb,
+  useCache: boolean,
+  onChunk?: ChunkCb,
 ): Promise<Uint8Array> {
-  const cache = typeof caches !== 'undefined' ? await caches.open(cacheName) : null;
-  const cacheKey = resolveCacheKey(cachePath);
+  const cache =
+    useCache && typeof caches !== 'undefined' ? await caches.open(cacheName) : null;
+  const cacheKey = cache ? resolveCacheKey(cachePath) : '';
   let resp = cache ? await cache.match(cacheKey) : undefined;
   if (!resp) {
     const netResp = await fetch(fetchUrl);
@@ -197,15 +200,15 @@ async function fetchCached(
     resp = netResp;
   }
 
+  if (!onChunk || !resp.body || fetchUrl.startsWith('file:')) {
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    onChunk?.(buf.byteLength, buf.byteLength);
+    return buf;
+  }
+
   const lenHeader = resp.headers.get('content-length');
   const expected = lenHeader ? Number(lenHeader) : 0;
   if (expected > 0) onChunk(0, expected);
-
-  if (!resp.body) {
-    const buf = new Uint8Array(await resp.arrayBuffer());
-    onChunk(buf.byteLength, expected > 0 ? 0 : buf.byteLength);
-    return buf;
-  }
 
   const reader = resp.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -328,6 +331,7 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
   const dbFetchUrl =
     options.dbUrl ?? new URL(`${ASSET_PATHS.db}?v=${DB_CACHE}`, baseUrl).href;
 
+  const useCache = options.cache ?? true;
   let loaded = 0;
   let total = 0;
   let lastProgress = 0;
@@ -336,18 +340,20 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     options.onProgress?.({ stage, loaded: curLoaded, total: curTotal });
   };
 
-  const onChunk: ChunkCb = (dLoaded, dTotal) => {
-    loaded += dLoaded;
-    total = Math.max(total + dTotal, loaded);
-    const now = performance.now();
-    if (now - lastProgress > 80) {
-      lastProgress = now;
-      emitProgress('Downloading model & dictionary', loaded, total);
-    }
-  };
+  const onChunk: ChunkCb | undefined = options.onProgress
+    ? (dLoaded, dTotal) => {
+        loaded += dLoaded;
+        total = Math.max(total + dTotal, loaded);
+        const now = performance.now();
+        if (now - lastProgress > 80) {
+          lastProgress = now;
+          emitProgress('Downloading model & dictionary', loaded, total);
+        }
+      }
+    : undefined;
 
   // Clean up only stale shared data caches (never app-shell caches).
-  if (typeof caches !== 'undefined') {
+  if (useCache && typeof caches !== 'undefined') {
     const keep = new Set([MODEL_CACHE, DB_CACHE]);
     for (const name of await caches.keys()) {
       const isSharedDataCache =
@@ -362,7 +368,10 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     MODEL_FILES.map(async (name) => {
       const fetchUrl = new URL(`${name}?v=${MODEL_CACHE}`, modelBase).href;
       const cachePath = `/__josa_cache__/kiwi/${MODEL_CACHE}/${name}`;
-      return [name, await fetchCached(MODEL_CACHE, cachePath, fetchUrl, onChunk)] as const;
+      return [
+        name,
+        await fetchCached(MODEL_CACHE, cachePath, fetchUrl, useCache, onChunk),
+      ] as const;
     }),
   );
 
@@ -370,6 +379,7 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     DB_CACHE,
     `/__josa_cache__/krdict/${DB_CACHE}/krdict.db.gz`,
     dbFetchUrl,
+    useCache,
     onChunk,
   );
 
