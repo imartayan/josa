@@ -4,6 +4,8 @@ All notable changes to Josa are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-01
+
 ### Added
 - Desktop app for macOS, Linux, and Windows built with [Tauri 2](https://v2.tauri.app/): thin local wrapper around the web UI with on-disk caching of Kiwi, KRDict, and Bergamot models (sharing [Banchan](https://github.com/imartayan/banchan)'s cache when present), a shared native `josa-kiwid` Kiwi daemon (`127.0.0.1:41839`, downloading `libkiwi` on demand with WASM fallback), native macOS `AVSpeechSynthesizer` TTS and voice picker, `josa://?q=...` deep links with single-instance focus, `Cmd/Ctrl+Shift+J` clipboard shortcut, and macOS Services ("Break down in Josa") for selected text.
 - Optional offline Korean-to-English sentence translation in the web app, desktop app, and `josa-engine` using [Firefox Translations / Bergamot](https://github.com/mozilla/translations) WASM (~48 MB downloaded on demand, collapsed by default, with an unload button to free memory).
