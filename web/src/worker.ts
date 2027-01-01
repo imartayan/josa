@@ -18,6 +18,7 @@ self.onmessage = async (ev: MessageEvent) => {
       if (msg.cache !== false) await cleanLegacyJosaCaches();
       engine = await initEngine({
         baseUrl: msg.baseUrl,
+        kiwiUrl: msg.kiwiUrl,
         cache: msg.cache,
         onProgress: (p) => post({ type: 'progress', ...p }),
       });

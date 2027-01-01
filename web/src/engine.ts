@@ -156,6 +156,7 @@ export interface InitOptions {
   modelBaseUrl?: string;
   dbUrl?: string;
   wasmBaseUrl?: string;
+  kiwiUrl?: string;
   cache?: boolean;
   onProgress?: (progress: InitProgress) => void;
 }
@@ -167,6 +168,7 @@ export interface EngineMeta {
   schemaVersion: number;
   modelVersion: string;
   dbVersion: string;
+  kiwiBackend: 'native' | 'wasm';
 }
 
 export interface AnalyzeOptions {
@@ -266,6 +268,109 @@ function rowToDetail(r: unknown[]): EntryDetail {
   };
 }
 
+interface KiwiTokenLike {
+  str: string;
+  tag: string;
+  wordPosition: number;
+  position: number;
+  length: number;
+}
+
+interface KiwiCandidateLike {
+  score: number;
+  tokens: KiwiTokenLike[];
+}
+
+interface KiwiBackend {
+  splitSentences(text: string): string[];
+  tokenize(sentence: string): KiwiTokenLike[];
+  analyzeTopN(sentence: string, topN: number): KiwiCandidateLike[];
+  analyzeTopNBatch?(sentences: string[], topN: number): KiwiCandidateLike[][];
+}
+
+async function probeNativeKiwi(rawUrl: string): Promise<string | null> {
+  if (typeof XMLHttpRequest === 'undefined') return null;
+  const base = rawUrl.replace(/\/+$/, '');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 400);
+  try {
+    const resp = await fetch(`${base}/health`, { signal: ctrl.signal });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as { ok?: boolean };
+    return data?.ok === true ? base : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function createNativeKiwiBackend(base: string): KiwiBackend {
+  const postSync = <T>(path: string, payload: unknown): T => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${base}${path}`, false);
+    // text/plain skips CORS preflight across localhost ports.
+    xhr.setRequestHeader('Content-Type', 'text/plain;charset=UTF-8');
+    xhr.send(JSON.stringify(payload));
+    if (xhr.status < 200 || xhr.status >= 300) {
+      throw new Error(`josa-kiwid ${path} failed (${xhr.status}): ${xhr.responseText}`);
+    }
+    return JSON.parse(xhr.responseText) as T;
+  };
+
+  return {
+    splitSentences(text) {
+      const trimmed = text.trim();
+      if (!trimmed) return [];
+      const out = postSync<{ sentences: string[] }>('/split', { text: trimmed }).sentences;
+      return out.length > 0 ? out : [trimmed];
+    },
+    tokenize(sentence) {
+      const res = postSync<{ candidates: KiwiCandidateLike[] }>('/tokenize', {
+        text: sentence,
+        topN: 1,
+      });
+      return res.candidates[0]?.tokens ?? [];
+    },
+    analyzeTopN(sentence, topN) {
+      return postSync<{ candidates: KiwiCandidateLike[] }>('/tokenize', {
+        text: sentence,
+        topN,
+      }).candidates;
+    },
+    analyzeTopNBatch(sentences, topN) {
+      return postSync<{ results: KiwiCandidateLike[][] }>('/tokenize', {
+        texts: sentences,
+        topN,
+      }).results;
+    },
+  };
+}
+
+function createWasmKiwiBackend(kiwi: Kiwi): KiwiBackend {
+  const encoder = new TextEncoder();
+  const decoder = new TextDecoder();
+  return {
+    splitSentences(text) {
+      const trimmed = text.trim();
+      if (!trimmed) return [];
+      const split = kiwi.splitIntoSents(trimmed);
+      // kiwi-nlp's splitIntoSents returns UTF-8 byte offsets, not UTF-16 indices.
+      const utf8 = encoder.encode(trimmed);
+      const out = split.spans
+        .map((s) => decoder.decode(utf8.subarray(s.start, s.end)).trim())
+        .filter((s) => s.length > 0);
+      return out.length > 0 ? out : [trimmed];
+    },
+    tokenize(sentence) {
+      return kiwi.tokenize(sentence);
+    },
+    analyzeTopN(sentence, topN) {
+      return kiwi.analyzeTopN(sentence, topN);
+    },
+  };
+}
+
 export async function initEngine(options: InitOptions = {}): Promise<Engine> {
   const t0 = performance.now();
   const baseUrl = withTrailingSlash(
@@ -316,17 +421,6 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     }
   }
 
-  const modelEntriesPromise = Promise.all(
-    MODEL_FILES.map(async (name) => {
-      const fetchUrl = new URL(`${name}?v=${MODEL_CACHE}`, modelBase).href;
-      const cachePath = `/__josa_cache__/kiwi/${MODEL_CACHE}/${name}`;
-      return [
-        name,
-        await fetchCached(MODEL_CACHE, cachePath, fetchUrl, useCache, onChunk),
-      ] as const;
-    }),
-  );
-
   const dbGzPromise = fetchCached(
     DB_CACHE,
     `/__josa_cache__/krdict/${DB_CACHE}/krdict.db.gz`,
@@ -334,21 +428,51 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     useCache,
     onChunk,
   );
+  const sqlPromise = initSqlJs({
+    locateFile: () => new URL('sql-wasm.wasm', wasmBase).href,
+  });
 
-  const [modelEntries, dbGz, SQL, builder] = await Promise.all([
-    modelEntriesPromise,
-    dbGzPromise,
-    initSqlJs({ locateFile: () => new URL('sql-wasm.wasm', wasmBase).href }),
-    KiwiBuilder.create(new URL('kiwi-wasm.wasm', wasmBase).href),
-  ]);
+  const nativeBase = options.kiwiUrl ? await probeNativeKiwi(options.kiwiUrl) : null;
+  let kiwiBackend: KiwiBackend;
+  let kiwiBackendKind: 'native' | 'wasm';
+  let db: Database | null;
 
-  emitProgress('Decompressing KRDict SQLite…', total, total);
-  const dbBytes = await gunzipIfNeeded(dbGz);
-  let db: Database | null = new SQL.Database(dbBytes);
+  if (nativeBase) {
+    const [dbGz, SQL] = await Promise.all([dbGzPromise, sqlPromise]);
+    emitProgress('Decompressing KRDict SQLite…', total, total);
+    const dbBytes = await gunzipIfNeeded(dbGz);
+    db = new SQL.Database(dbBytes);
+    kiwiBackend = createNativeKiwiBackend(nativeBase);
+    kiwiBackendKind = 'native';
+  } else {
+    const modelEntriesPromise = Promise.all(
+      MODEL_FILES.map(async (name) => {
+        const fetchUrl = new URL(`${name}?v=${MODEL_CACHE}`, modelBase).href;
+        const cachePath = `/__josa_cache__/kiwi/${MODEL_CACHE}/${name}`;
+        return [
+          name,
+          await fetchCached(MODEL_CACHE, cachePath, fetchUrl, useCache, onChunk),
+        ] as const;
+      }),
+    );
 
-  emitProgress('Initializing Kiwi cong model…', total, total);
-  const modelFiles: Record<string, Uint8Array> = Object.fromEntries(modelEntries);
-  const kiwi: Kiwi = await builder.build({ modelFiles, modelType: 'cong' });
+    const [modelEntries, dbGz, SQL, builder] = await Promise.all([
+      modelEntriesPromise,
+      dbGzPromise,
+      sqlPromise,
+      KiwiBuilder.create(new URL('kiwi-wasm.wasm', wasmBase).href),
+    ]);
+
+    emitProgress('Decompressing KRDict SQLite…', total, total);
+    const dbBytes = await gunzipIfNeeded(dbGz);
+    db = new SQL.Database(dbBytes);
+
+    emitProgress('Initializing Kiwi cong model…', total, total);
+    const modelFiles: Record<string, Uint8Array> = Object.fromEntries(modelEntries);
+    const kiwi: Kiwi = await builder.build({ modelFiles, modelType: 'cong' });
+    kiwiBackend = createWasmKiwiBackend(kiwi);
+    kiwiBackendKind = 'wasm';
+  }
 
   const metaMap: Record<string, string> = {};
   const metaStmt = db.prepare('SELECT key, value FROM meta');
@@ -368,13 +492,12 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     schemaVersion: Number(metaMap['schema_version'] || 1),
     modelVersion: MODEL_CACHE,
     dbVersion: DB_CACHE,
+    kiwiBackend: kiwiBackendKind,
   };
 
   // Per-engine in-memory caches avoid redundant SQLite round-trips across batch workloads.
   const termCache = new Map<string, JsDictSummary[]>();
   const patternCache = new Map<string, JsDictSummary | null>();
-  const encoder = new TextEncoder();
-  const decoder = new TextDecoder();
 
   const requireDb = (): Database => {
     if (!db) throw new Error('Engine has been closed');
@@ -479,19 +602,11 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
   }
 
   function splitSentences(text: string): string[] {
-    const trimmed = text.trim();
-    if (!trimmed) return [];
-    const split = kiwi.splitIntoSents(trimmed);
-    // kiwi-nlp's splitIntoSents returns UTF-8 byte offsets, not UTF-16 indices.
-    const utf8 = encoder.encode(trimmed);
-    const out = split.spans
-      .map((s) => decoder.decode(utf8.subarray(s.start, s.end)).trim())
-      .filter((s) => s.length > 0);
-    return out.length > 0 ? out : [trimmed];
+    return kiwiBackend.splitSentences(text);
   }
 
   function tokenize(sentence: string): RawToken[] {
-    const tokens = kiwi.tokenize(sentence);
+    const tokens = kiwiBackend.tokenize(sentence);
     return tokens.map((t) => ({
       form: t.str,
       tag: t.tag,
@@ -501,13 +616,11 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     }));
   }
 
-  function analyzeSentence(
+  function buildBreakdowns(
     sentence: string,
-    lang: Lang = 'en',
-    analyzeOpts: AnalyzeOptions = {},
+    candidates: KiwiCandidateLike[],
+    lang: Lang,
   ): Breakdown[] {
-    const topN = Math.max(1, analyzeOpts.topN ?? 2);
-    const candidates = kiwi.analyzeTopN(sentence, topN);
     const topScore = candidates[0]?.score ?? 0;
     const seen = new Set<string>();
     const breakdowns: Breakdown[] = [];
@@ -566,6 +679,15 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     return breakdowns;
   }
 
+  function analyzeSentence(
+    sentence: string,
+    lang: Lang = 'en',
+    analyzeOpts: AnalyzeOptions = {},
+  ): Breakdown[] {
+    const topN = Math.max(1, analyzeOpts.topN ?? 2);
+    return buildBreakdowns(sentence, kiwiBackend.analyzeTopN(sentence, topN), lang);
+  }
+
   function analyzeSentences(
     sentences: string[],
     lang: Lang = 'en',
@@ -574,6 +696,19 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
     const topN = Math.max(1, batchOpts.topN ?? 1);
     const totalSents = sentences.length;
     const out: Breakdown[] = new Array(totalSents);
+    if (kiwiBackend.analyzeTopNBatch) {
+      const chunkSize = 50;
+      for (let start = 0; start < totalSents; start += chunkSize) {
+        const end = Math.min(start + chunkSize, totalSents);
+        const batch = kiwiBackend.analyzeTopNBatch(sentences.slice(start, end), topN);
+        for (let i = 0; i < batch.length; i++) {
+          const res = buildBreakdowns(sentences[start + i], batch[i] ?? [], lang);
+          out[start + i] = res[0] ?? { words: [], patterns: [] };
+        }
+        batchOpts.onProgress?.(end, totalSents);
+      }
+      return out;
+    }
     for (let i = 0; i < totalSents; i++) {
       const res = analyzeSentence(sentences[i], lang, { topN });
       out[i] = res[0] ?? { words: [], patterns: [] };
