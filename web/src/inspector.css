@@ -696,6 +696,62 @@
   margin-top: 4px;
 }
 
+.josa-inspector .homonym-count {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--josa-muted);
+  background: var(--josa-bg);
+  border: 1px solid var(--josa-border);
+  border-radius: 99px;
+  padding: 0 5px;
+  line-height: 1.4;
+}
+
+.josa-inspector .homonym-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.josa-inspector .homonym-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--josa-border);
+  background: var(--josa-bg);
+  color: var(--josa-text);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.josa-inspector .homonym-chip:hover {
+  border-color: var(--josa-primary);
+  background: #eef4fc;
+}
+
+.josa-inspector .homonym-chip.is-active {
+  background: var(--josa-primary);
+  border-color: var(--josa-primary);
+  color: #fff;
+  cursor: default;
+}
+
+.josa-inspector .homonym-chip-term {
+  font-weight: 700;
+}
+
+.josa-inspector .homonym-chip-gloss {
+  opacity: 0.8;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .josa-inspector .conj-box {
   margin-top: 10px;
   padding: 8px 10px;

@@ -31,6 +31,16 @@ class JsDictSummary(
 )
 
 @JsExport
+class JsAlternate(
+    val entryId: Double,
+    val term: String,
+    val homonym: Int,
+    val level: Int,
+    val levelStars: String,
+    val meaning: String
+)
+
+@JsExport
 class JsMappedPiece(
     val form: String,
     val tag: String,
@@ -39,11 +49,13 @@ class JsMappedPiece(
     val role: String,
     val entryId: Double,
     val term: String,
+    val homonym: Int,
     val posLabel: String,
     val level: Int,
     val levelStars: String,
     val meaning: String,
-    val isGrammar: Boolean
+    val isGrammar: Boolean,
+    val alternates: Array<JsAlternate>
 )
 
 @JsExport
@@ -134,11 +146,22 @@ fun analyzeTokens(
                     role = p.role.name.lowercase(),
                     entryId = e?.id?.toDouble() ?: -1.0,
                     term = e?.term ?: p.form,
+                    homonym = e?.homonym ?: 0,
                     posLabel = e?.posLabel(lang) ?: p.tag,
                     level = e?.level ?: 0,
                     levelStars = e?.levelStars() ?: "",
                     meaning = e?.shortMeaning(lang) ?: "",
-                    isGrammar = e?.isGrammar ?: false
+                    isGrammar = e?.isGrammar ?: false,
+                    alternates = p.alternates.map { alt ->
+                        JsAlternate(
+                            entryId = alt.id.toDouble(),
+                            term = alt.term,
+                            homonym = alt.homonym,
+                            level = alt.level,
+                            levelStars = alt.levelStars(),
+                            meaning = alt.shortMeaning(lang)
+                        )
+                    }.toTypedArray()
                 )
             }.toTypedArray()
         )

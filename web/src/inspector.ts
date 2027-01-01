@@ -5,6 +5,7 @@ import type {
   Lang,
   MatchedPattern,
   Piece,
+  PieceAlternate,
   SenseRelation,
   WordGroup,
 } from './engine';
@@ -38,6 +39,8 @@ export interface EntryDetailOptions {
   onClose?: () => void;
   onBack?: () => void;
   onSelectEntry?: (entryId: number) => void;
+  homonyms?: PieceAlternate[];
+  onSelectHomonym?: (entryId: number) => void;
   findByHanja?: (char: string) => Promise<DictSummary[]>;
   onExampleClick?: (sentence: string) => void;
   onTtsError?: (message: string) => void;
@@ -388,6 +391,26 @@ export function renderEntryDetail(
   if (detail.pron) subParts.push(`[${detail.pron}]`);
   if (subParts.length) wrap.appendChild(el('div', 'detail-sub', subParts.join(' · ')));
   if (detail.forms) wrap.appendChild(el('div', 'detail-forms', `Forms: ${detail.forms}`));
+  if (options.homonyms && options.homonyms.length > 1) {
+    const homBar = el('div', 'homonym-bar');
+    for (const h of options.homonyms) {
+      const isCur = h.entryId === detail.id;
+      const chip = el('button', isCur ? 'homonym-chip is-active' : 'homonym-chip');
+      chip.type = 'button';
+      const label = h.homonym > 0 ? `${h.term} ${h.homonym}` : h.term;
+      chip.appendChild(el('span', 'homonym-chip-term', label));
+      if (h.meaning) {
+        const short = h.meaning.split(/[;,]/)[0].trim();
+        if (short) chip.appendChild(el('span', 'homonym-chip-gloss', short));
+      }
+      if (!isCur) {
+        chip.onclick = () =>
+          (options.onSelectHomonym ?? options.onSelectEntry)?.(h.entryId);
+      }
+      homBar.appendChild(chip);
+    }
+    wrap.appendChild(homBar);
+  }
   if (hanjaPanel) wrap.appendChild(hanjaPanel);
 
   if (detail.conjugations && detail.conjugations.length > 0) {
@@ -499,6 +522,7 @@ export function createSentenceInspector(
   let focusedPieceIdx = -1;
   let activeDetailEntryId = -1;
   let activeDetail: EntryDetail | null = null;
+  let activeHomonyms: PieceAlternate[] = [];
   let detailHistory: EntryDetail[] = [];
   let detailSeq = 0;
 
@@ -550,6 +574,7 @@ export function createSentenceInspector(
     activeDetailEntryId = -1;
     focusedPieceIdx = -1;
     activeDetail = null;
+    activeHomonyms = [];
     detailHistory = [];
     detailPane.classList.add('ji-hidden');
     detailPane.replaceChildren();
@@ -575,14 +600,36 @@ export function createSentenceInspector(
     }
   }
 
-  function openDictDetail(entryId: number, pieceIdx = -1, pushHistory = false) {
+  function homonymsForPiece(p: Piece): PieceAlternate[] {
+    if (!p.alternates?.length || p.entryId < 0) return [];
+    return [
+      {
+        entryId: p.entryId,
+        term: p.term,
+        homonym: p.homonym ?? 0,
+        level: p.level,
+        levelStars: p.levelStars,
+        meaning: p.meaning,
+      },
+      ...p.alternates,
+    ];
+  }
+
+  function openDictDetail(
+    entryId: number,
+    pieceIdx = -1,
+    pushHistory = false,
+    homonyms: PieceAlternate[] = [],
+  ) {
     if (entryId < 0) return;
     if (pushHistory) {
       if (activeDetail && activeDetail.id !== entryId) {
         detailHistory.push(activeDetail);
       }
+      activeHomonyms = [];
     } else {
       detailHistory = [];
+      activeHomonyms = homonyms;
     }
     const seq = ++detailSeq;
     focusedPieceIdx = pieceIdx;
@@ -852,7 +899,7 @@ export function createSentenceInspector(
       seg.type = 'button';
       if (idx === focusedPieceIdx) seg.classList.add('is-focused');
       seg.disabled = p.entryId < 0;
-      seg.onclick = () => openDictDetail(p.entryId, idx);
+      seg.onclick = () => openDictDetail(p.entryId, idx, false, homonymsForPiece(p));
       strip.appendChild(seg);
     });
     headLeft.appendChild(strip);
@@ -877,8 +924,12 @@ export function createSentenceInspector(
 
     const rows = el('div', 'piece-rows');
     group.pieces.forEach((p, idx) => {
+      const pieceHomonyms = homonymsForPiece(p);
       const isOpen =
-        activeDetailEntryId >= 0 && p.entryId === activeDetailEntryId && idx === focusedPieceIdx;
+        activeDetailEntryId >= 0 &&
+        idx === focusedPieceIdx &&
+        (p.entryId === activeDetailEntryId ||
+          pieceHomonyms.some((h) => h.entryId === activeDetailEntryId));
       const isFocused = idx === focusedPieceIdx && activeDetailEntryId < 0;
       const cls = [
         'piece-row',
@@ -893,7 +944,7 @@ export function createSentenceInspector(
       if (p.entryId >= 0) {
         row.onclick = (ev) => {
           if (actionNode && actionNode.contains(ev.target as Node)) return;
-          openDictDetail(p.entryId, idx);
+          openDictDetail(p.entryId, idx, false, pieceHomonyms);
         };
       }
 
@@ -902,6 +953,11 @@ export function createSentenceInspector(
       termLine.appendChild(el('span', `term role-text-${p.role}`, p.term));
       if (p.levelStars) {
         termLine.appendChild(el('span', `stars lv-${p.level}`, p.levelStars));
+      }
+      if (p.alternates?.length) {
+        const badge = el('span', 'homonym-count', `+${p.alternates.length}`);
+        badge.title = `${p.alternates.length} other ${p.alternates.length === 1 ? 'homonym' : 'homonyms'} in KRDict`;
+        termLine.appendChild(badge);
       }
       left.appendChild(termLine);
       left.appendChild(el('div', 'pos-label', p.posLabel));
@@ -987,6 +1043,10 @@ export function createSentenceInspector(
           openDictDetail(entryId, -1, true);
         }
       },
+      homonyms: activeHomonyms,
+      onSelectHomonym: (entryId) => {
+        openDictDetail(entryId, focusedPieceIdx, false, activeHomonyms);
+      },
       findByHanja: options.findByHanja,
       onExampleClick: options.onExampleClick,
       onTtsError: options.onTtsError,
@@ -1047,12 +1107,14 @@ export function createSentenceInspector(
   function stepEntry(delta: -1 | 1): boolean {
     const group = breakdowns[selectedSplit]?.words[selectedWordIdx];
     if (!group) return false;
-    const entries: { entryId: number; pieceIdx: number }[] = [];
+    const entries: { entryId: number; pieceIdx: number; homonyms: PieceAlternate[] }[] = [];
     group.pieces.forEach((p, idx) => {
-      if (p.entryId >= 0) entries.push({ entryId: p.entryId, pieceIdx: idx });
+      if (p.entryId >= 0) {
+        entries.push({ entryId: p.entryId, pieceIdx: idx, homonyms: homonymsForPiece(p) });
+      }
     });
     for (const pat of patternsForWord(group.wordPosition)) {
-      entries.push({ entryId: pat.entryId, pieceIdx: -1 });
+      entries.push({ entryId: pat.entryId, pieceIdx: -1, homonyms: [] });
     }
     if (entries.length === 0) return false;
 
@@ -1064,13 +1126,16 @@ export function createSentenceInspector(
       nextIdx = focused >= 0 ? focused : delta > 0 ? 0 : entries.length - 1;
     } else {
       const curIdx = entries.findIndex(
-        (e) => e.entryId === activeDetailEntryId && e.pieceIdx === focusedPieceIdx,
+        (e) =>
+          (e.entryId === activeDetailEntryId ||
+            e.homonyms.some((h) => h.entryId === activeDetailEntryId)) &&
+          e.pieceIdx === focusedPieceIdx,
       );
       const base =
         curIdx >= 0 ? curIdx : entries.findIndex((e) => e.entryId === activeDetailEntryId);
       nextIdx = Math.max(0, Math.min(entries.length - 1, base + delta));
     }
-    openDictDetail(entries[nextIdx].entryId, entries[nextIdx].pieceIdx);
+    openDictDetail(entries[nextIdx].entryId, entries[nextIdx].pieceIdx, false, entries[nextIdx].homonyms);
     return true;
   }
 

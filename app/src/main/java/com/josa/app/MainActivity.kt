@@ -155,7 +155,10 @@ private fun containsLatin(text: String): Boolean =
     text.any { it in 'A'..'Z' || it in 'a'..'z' }
 
 private sealed interface PopupPage {
-    data class Detail(val detail: DictDetail) : PopupPage
+    data class Detail(
+        val detail: DictDetail,
+        val homonyms: List<DictSummary> = emptyList()
+    ) : PopupPage
     data class Example(val sentence: String, val result: BreakdownResult, val wordIdx: Int = 0) : PopupPage
 }
 
@@ -360,10 +363,25 @@ private fun JosaApp(
         }
     }
 
-    fun openEntry(summary: DictSummary, push: Boolean = false) {
+    fun openEntry(
+        summary: DictSummary,
+        homonyms: List<DictSummary> = emptyList(),
+        push: Boolean = false
+    ) {
         scope.launch {
             val loaded = withContext(Dispatchers.IO) { dict.loadDetail(summary) }
-            popupStack = if (push) popupStack + PopupPage.Detail(loaded) else listOf(PopupPage.Detail(loaded))
+            val page = PopupPage.Detail(loaded, homonyms)
+            popupStack = if (push) popupStack + page else listOf(page)
+        }
+    }
+
+    fun switchHomonym(summary: DictSummary, homonyms: List<DictSummary>) {
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) { dict.loadDetail(summary) }
+            val top = popupStack.lastOrNull()
+            if (top is PopupPage.Detail) {
+                popupStack = popupStack.dropLast(1) + PopupPage.Detail(loaded, homonyms)
+            }
         }
     }
 
@@ -880,7 +898,7 @@ private fun JosaApp(
                         onPrevWord = { if (safeWordIdx > 0) selectedWordIdx = safeWordIdx - 1 },
                         onNextWord = { if (safeWordIdx < currentGroups.lastIndex) selectedWordIdx = safeWordIdx + 1 },
                         onSpeakWord = { speakKorean(activeGroup.surface) },
-                        onTapEntry = { openEntry(it, push = false) }
+                        onTapEntry = { entry, homonyms -> openEntry(entry, homonyms, push = false) }
                     )
                 }
             }
@@ -938,12 +956,14 @@ private fun JosaApp(
                 is PopupPage.Detail -> {
                     EntryDetailPopup(
                         detail = activePopup.detail,
+                        homonyms = activePopup.homonyms,
                         lang = lang,
                         canGoBack = canGoBack,
                         onBack = onBack,
                         onClose = onClose,
                         onSpeak = { speakKorean(activePopup.detail.summary.term) },
                         onSelectEntry = ::pushEntryById,
+                        onSelectHomonym = { switchHomonym(it, activePopup.homonyms) },
                         onFindByHanja = { ch ->
                             withContext(Dispatchers.IO) { dict.findByHanja(ch, 15) }
                         },
@@ -1020,7 +1040,7 @@ private fun JosaApp(
                                 onPrevWord = { if (exSafeIdx > 0) updateWordIdx(exSafeIdx - 1) },
                                 onNextWord = { if (exSafeIdx < exGroups.lastIndex) updateWordIdx(exSafeIdx + 1) },
                                 onSpeakWord = { speakKorean(exGroup.surface) },
-                                onTapEntry = { openEntry(it, push = true) }
+                                onTapEntry = { entry, homonyms -> openEntry(entry, homonyms, push = true) }
                             )
                         }
                     }
@@ -1462,7 +1482,7 @@ private fun WordInspectorCard(
     onPrevWord: () -> Unit,
     onNextWord: () -> Unit,
     onSpeakWord: () -> Unit,
-    onTapEntry: (DictSummary) -> Unit
+    onTapEntry: (DictSummary, List<DictSummary>) -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1489,7 +1509,10 @@ private fun WordInspectorCard(
                                 .clip(shape)
                                 .background(rolePastelBg(piece.role))
                                 .clickable(enabled = piece.entry != null) {
-                                    piece.entry?.let(onTapEntry)
+                                    piece.entry?.let { e ->
+                                        val homs = if (piece.alternates.isNotEmpty()) listOf(e) + piece.alternates else emptyList()
+                                        onTapEntry(e, homs)
+                                    }
                                 }
                                 .padding(
                                     start = if (idx == 0) 8.dp else 4.dp,
@@ -1549,10 +1572,15 @@ private fun WordInspectorCard(
 
             group.pieces.forEach { piece ->
                 val entry = piece.entry
+                val homs = if (entry != null && piece.alternates.isNotEmpty()) {
+                    listOf(entry) + piece.alternates
+                } else {
+                    emptyList()
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = entry != null) { entry?.let(onTapEntry) }
+                        .clickable(enabled = entry != null) { entry?.let { onTapEntry(it, homs) } }
                         .padding(vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1571,6 +1599,21 @@ private fun WordInspectorCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = levelColor(entry.level)
                                 )
+                            }
+                            if (piece.alternates.isNotEmpty()) {
+                                Spacer(Modifier.width(4.dp))
+                                Surface(
+                                    color = MaterialTheme.colorScheme.background,
+                                    shape = RoundedCornerShape(99.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Text(
+                                        text = "+${piece.alternates.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(horizontal = 5.dp)
+                                    )
+                                }
                             }
                         }
                         Text(
@@ -1618,7 +1661,7 @@ private fun WordInspectorCard(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onTapEntry(pat.entry) }
+                            .clickable { onTapEntry(pat.entry, emptyList()) }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1829,12 +1872,14 @@ private fun JosaPopupDialog(
 @Composable
 private fun EntryDetailPopup(
     detail: DictDetail,
+    homonyms: List<DictSummary>,
     lang: DisplayLang,
     canGoBack: Boolean,
     onBack: () -> Unit,
     onClose: () -> Unit,
     onSpeak: () -> Unit,
     onSelectEntry: (Long) -> Unit,
+    onSelectHomonym: (DictSummary) -> Unit,
     onFindByHanja: suspend (Char) -> List<DictSummary>,
     onSelectExample: (String) -> Unit
 ) {
@@ -1982,6 +2027,53 @@ private fun EntryDetailPopup(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        if (homonyms.size > 1) {
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                homonyms.forEach { hom ->
+                    val active = hom.id == s.id
+                    val short = hom.shortMeaning(lang).substringBefore(';').substringBefore(',').trim()
+                    val label = hom.term + if (hom.homonym > 0) " ${hom.homonym}" else ""
+                    Surface(
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.background,
+                        shape = RoundedCornerShape(99.dp),
+                        border = BorderStroke(
+                            1.dp,
+                            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable(enabled = !active) { onSelectHomonym(hom) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (active) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
+                            if (short.isNotEmpty()) {
+                                Text(
+                                    text = short,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    color = if (active) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         activeHanja?.let { ch ->

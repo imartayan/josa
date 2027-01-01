@@ -104,7 +104,8 @@ data class MappedPiece(
     val start: Int = 0,
     val length: Int = 0,
     val role: PieceRole,
-    val entry: DictSummary?
+    val entry: DictSummary?,
+    val alternates: List<DictSummary> = emptyList()
 )
 
 data class WordGroup(
@@ -247,7 +248,11 @@ object SentenceBreakdown {
                 add(norm + "다")
                 if (tag == "VV") add("-${norm}다")
             }
-            tag == "EP" -> listOf("-$norm-", "-$norm")
+            tag == "EP" -> buildList {
+                add("-$norm-")
+                add("-$norm")
+                if (norm == "엇") add("-었-")
+            }
             tag in ENDING_TAGS -> buildList {
                 add("-$norm")
                 if (tag == "EF") {
@@ -274,6 +279,12 @@ object SentenceBreakdown {
         }
     }
 
+    private fun isNominalCompoundPair(tA: String, tB: String): Boolean =
+        (tA in setOf("XR", "NNG", "NNP") && (tB == "XSM" || tB == "XSN")) ||
+            (tA == "XPN" && tB == "NNG") ||
+            (tA == "NNG" && tB == "NNG") ||
+            (tA == tB && (tA == "XR" || tA == "MAG"))
+
     private fun collectMergeCandidates(tokens: List<RawToken>): Set<String> {
         val terms = HashSet<String>()
         for (i in 0 until tokens.size - 1) {
@@ -282,10 +293,18 @@ object SentenceBreakdown {
             if (a.wordPosition != b.wordPosition) continue
             val tA = baseTag(a.tag)
             val tB = baseTag(b.tag)
+            if (isNominalCompoundPair(tA, tB)) {
+                val comb = normalizeJamo(a.form + b.form)
+                terms += comb
+                if (i + 2 < tokens.size && tokens[i + 2].wordPosition == a.wordPosition) {
+                    val tC = baseTag(tokens[i + 2].tag)
+                    if (tC in setOf("XSV", "XSA", "VV")) {
+                        terms += normalizeJamo(a.form + b.form + tokens[i + 2].form) + "다"
+                    }
+                }
+            }
             if (tB in setOf("XSV", "XSA") && tA in setOf("NNG", "NNP", "XR", "MAG", "MM", "NR")) {
                 terms += normalizeJamo(a.form + b.form) + "다"
-            } else if (tA == "XR" && (tB == "XSM" || tB == "XSN")) {
-                terms += normalizeJamo(a.form + b.form)
             } else if ((tA == "XR" || tA == "MAG" || tA == "NNG") && tB == "VV") {
                 terms += normalizeJamo(a.form + b.form) + "다"
             } else if (tA == "EP" && tB == "EF") {
@@ -296,7 +315,7 @@ object SentenceBreakdown {
         return terms
     }
 
-    private fun mergeTokens(
+    private fun mergeNominalCompounds(
         tokens: List<RawToken>,
         index: Map<String, List<DictSummary>>
     ): List<RawToken> {
@@ -310,21 +329,56 @@ object SentenceBreakdown {
                 val nTag = baseTag(nxt.tag)
                 val sameWord = tok.wordPosition == nxt.wordPosition
                 val spanLen = (nxt.start + nxt.length - tok.start).coerceAtLeast(tok.length)
+                if (sameWord && isNominalCompoundPair(tTag, nTag)) {
+                    val compound = normalizeJamo(tok.form + nxt.form)
+                    val entries = index[compound]
+                    if (entries != null) {
+                        val mergedTag = when {
+                            nTag == "XSM" -> "MAG"
+                            nTag == "XSN" -> "NNG"
+                            tTag == "XPN" -> if (entries.any { it.pos == "명사" }) "NNG" else null
+                            tTag == "NNG" && nTag == "NNG" -> when {
+                                entries.any { it.pos == "명사" } -> "NNG"
+                                entries.any { it.pos == "부사" } -> "MAG"
+                                else -> null
+                            }
+                            else -> tTag
+                        }
+                        if (mergedTag != null) {
+                            out += RawToken(tok.form + nxt.form, mergedTag, tok.wordPosition, tok.start, spanLen)
+                            i += 2
+                            continue
+                        }
+                    }
+                }
+            }
+            out += RawToken(tok.form, tTag, tok.wordPosition, tok.start, tok.length)
+            i += 1
+        }
+        return out
+    }
+
+    private fun mergeTokens(
+        tokens: List<RawToken>,
+        index: Map<String, List<DictSummary>>
+    ): List<RawToken> {
+        val pass1 = mergeNominalCompounds(tokens, index)
+        val out = ArrayList<RawToken>(pass1.size)
+        var i = 0
+        while (i < pass1.size) {
+            val tok = pass1[i]
+            val tTag = tok.tag
+            if (i + 1 < pass1.size) {
+                val nxt = pass1[i + 1]
+                val nTag = nxt.tag
+                val sameWord = tok.wordPosition == nxt.wordPosition
+                val spanLen = (nxt.start + nxt.length - tok.start).coerceAtLeast(tok.length)
                 if (sameWord && nTag in setOf("XSV", "XSA") &&
                     tTag in setOf("NNG", "NNP", "XR", "MAG", "MM", "NR")
                 ) {
                     val compound = normalizeJamo(tok.form + nxt.form) + "다"
                     if (compound in index) {
                         val newTag = if (nTag == "XSV") "VV" else "VA"
-                        out += RawToken(tok.form + nxt.form, newTag, tok.wordPosition, tok.start, spanLen)
-                        i += 2
-                        continue
-                    }
-                }
-                if (sameWord && tTag == "XR" && (nTag == "XSM" || nTag == "XSN")) {
-                    val compound = normalizeJamo(tok.form + nxt.form)
-                    if (compound in index) {
-                        val newTag = if (nTag == "XSM") "MAG" else "NNG"
                         out += RawToken(tok.form + nxt.form, newTag, tok.wordPosition, tok.start, spanLen)
                         i += 2
                         continue
@@ -349,7 +403,7 @@ object SentenceBreakdown {
                     }
                 }
             }
-            out += RawToken(tok.form, tTag, tok.wordPosition, tok.start, tok.length)
+            out += tok
             i += 1
         }
         return out
@@ -368,22 +422,28 @@ object SentenceBreakdown {
         return entries.first()
     }
 
-    private fun lookupOne(
+    private fun lookupWithAlternates(
         form: String,
         tag: String,
         index: Map<String, List<DictSummary>>
-    ): DictSummary? {
+    ): Pair<DictSummary?, List<DictSummary>> {
         for (cand in candidatesFor(form, tag)) {
             val entries = index[cand] ?: continue
-            when {
-                tag in PARTICLE_TAGS -> entries.firstOrNull { it.pos == "조사" }?.let { return it }
+            val best = when {
+                tag in PARTICLE_TAGS -> entries.firstOrNull { it.pos == "조사" }
                 tag in ENDING_TAGS -> entries.firstOrNull {
                     it.pos == "어미" || it.unit == "문법‧표현"
-                }?.let { return it }
-                else -> pickBest(entries, tag)?.let { return it }
+                }
+                else -> pickBest(entries, tag)
+            }
+            if (best != null) {
+                val alts = entries.filter {
+                    it.id != best.id && it.pos == best.pos && it.unit == best.unit
+                }
+                return best to alts
             }
         }
-        return null
+        return null to emptyList()
     }
 
     fun analyze(
@@ -422,7 +482,7 @@ object SentenceBreakdown {
         var lastRawWp = Int.MIN_VALUE
         for (tok in merged) {
             if (tok.tag in SKIP_TAGS) continue
-            val entry = lookupOne(tok.form, tok.tag, index)
+            val (entry, alternates) = lookupWithAlternates(tok.form, tok.tag, index)
             if (tok.wordPosition != lastRawWp) {
                 groups += groups.size to mutableListOf()
                 lastRawWp = tok.wordPosition
@@ -435,7 +495,8 @@ object SentenceBreakdown {
                 start = tok.start,
                 length = tok.length,
                 role = roleFor(tok.tag),
-                entry = entry
+                entry = entry,
+                alternates = alternates
             )
             groups.last().second.add(tok to piece)
         }

@@ -218,4 +218,73 @@ class SentenceBreakdownTest {
         )
         assertEquals(listOf("걱정되다", "-어"), groups[0].pieces.map { it.entry?.term })
     }
+
+    @Test
+    fun mergesNominalCompoundsAndChainsVerbDerivation() {
+        val lookup = object : DictLookup {
+            private val words = listOf(
+                entry(1, "구체화", "명사", level = 1, enGloss = "materialization"),
+                entry(2, "구체화하다", "동사", level = 1, enGloss = "materialize"),
+                entry(3, "신제품", "명사", level = 2, enGloss = "new product"),
+                entry(4, "산성비", "명사", level = 2, enGloss = "acid rain"),
+                entry(5, "톡탁", "부사", level = 1, enGloss = "tap tap"),
+                entry(6, "-었-", "어미"),
+                entry(7, "-다", "어미")
+            ).groupBy { it.term }
+
+            override fun findByTerms(terms: Set<String>) =
+                terms.mapNotNull { t -> words[t]?.let { t to it } }.toMap()
+        }
+
+        val chained = SentenceBreakdown.analyze(
+            "구체화했다",
+            listOf(
+                RawToken("구체", "NNG", 0, 0, 2),
+                RawToken("화", "XSN", 0, 2, 1),
+                RawToken("하", "XSV", 0, 3, 1),
+                RawToken("엇", "EP", 0, 3, 1),
+                RawToken("다", "EF", 0, 4, 1)
+            ),
+            lookup
+        )
+        assertEquals(listOf("구체화하다", "-었-", "-다"), chained[0].pieces.map { it.entry?.term })
+
+        val nounCompounds = SentenceBreakdown.analyze(
+            "신제품 산성비 톡탁",
+            listOf(
+                RawToken("신", "XPN", 0, 0, 1),
+                RawToken("제품", "NNG", 0, 1, 2),
+                RawToken("산성", "NNG", 1, 4, 2),
+                RawToken("비", "NNG", 1, 6, 1),
+                RawToken("톡", "MAG", 2, 8, 1),
+                RawToken("탁", "MAG", 2, 9, 1)
+            ),
+            lookup
+        )
+        assertEquals(listOf("신제품", "산성비", "톡탁"), nounCompounds.map { it.pieces[0].entry?.term })
+    }
+
+    @Test
+    fun attachesSamePosHomonymAlternates() {
+        val homonymLookup = object : DictLookup {
+            private val words = listOf(
+                DictSummary(1, "배", 1, "명사", "단어", 3, "", "", "belly", ""),
+                DictSummary(2, "배", 2, "명사", "단어", 3, "", "", "boat", ""),
+                DictSummary(3, "배", 3, "명사", "단어", 3, "", "", "pear", ""),
+                DictSummary(4, "배", 5, "의존 명사", "단어", 3, "", "", "glass", "")
+            ).groupBy { it.term }
+
+            override fun findByTerms(terms: Set<String>) =
+                terms.mapNotNull { t -> words[t]?.let { t to it } }.toMap()
+        }
+
+        val groups = SentenceBreakdown.analyze(
+            "배",
+            listOf(RawToken("배", "NNG", 0, 0, 1)),
+            homonymLookup
+        )
+        val piece = groups[0].pieces[0]
+        assertEquals(1L, piece.entry?.id)
+        assertEquals(listOf(2L, 3L), piece.alternates.map { it.id })
+    }
 }

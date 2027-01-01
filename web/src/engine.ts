@@ -28,6 +28,15 @@ export const ASSET_PATHS = {
 
 export type Lang = 'en' | 'fr';
 
+export interface PieceAlternate {
+  entryId: number;
+  term: string;
+  homonym: number;
+  level: number;
+  levelStars: string;
+  meaning: string;
+}
+
 export interface Piece {
   form: string;
   tag: string;
@@ -36,11 +45,13 @@ export interface Piece {
   role: string;
   entryId: number;
   term: string;
+  homonym?: number;
   posLabel: string;
   level: number;
   levelStars: string;
   meaning: string;
   isGrammar: boolean;
+  alternates?: PieceAlternate[];
 }
 
 export interface WordGroup {
@@ -576,20 +587,32 @@ export async function initEngine(options: InitOptions = {}): Promise<Engine> {
         words: res.words.map((g) => ({
           surface: g.surface,
           wordPosition: g.wordPosition,
-          pieces: g.pieces.map((p) => ({
-            form: p.form,
-            tag: p.tag,
-            start: p.start,
-            length: p.length,
-            role: p.role,
-            entryId: p.entryId,
-            term: p.term,
-            posLabel: p.posLabel,
-            level: p.level,
-            levelStars: p.levelStars,
-            meaning: p.meaning,
-            isGrammar: p.isGrammar,
-          })),
+          pieces: g.pieces.map((p) => {
+            const alts: PieceAlternate[] = p.alternates.map((a) => ({
+              entryId: a.entryId,
+              term: a.term,
+              homonym: a.homonym,
+              level: a.level,
+              levelStars: a.levelStars,
+              meaning: a.meaning,
+            }));
+            return {
+              form: p.form,
+              tag: p.tag,
+              start: p.start,
+              length: p.length,
+              role: p.role,
+              entryId: p.entryId,
+              term: p.term,
+              ...(p.homonym > 0 ? { homonym: p.homonym } : {}),
+              posLabel: p.posLabel,
+              level: p.level,
+              levelStars: p.levelStars,
+              meaning: p.meaning,
+              isGrammar: p.isGrammar,
+              ...(alts.length > 0 ? { alternates: alts } : {}),
+            };
+          }),
         })),
         patterns: res.patterns.map((pat) => ({
           entryId: pat.entryId,
