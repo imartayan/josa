@@ -1828,6 +1828,7 @@ name = "josa"
 version = "1.2.0"
 dependencies = [
  "arboard",
+ "josa-kiwid",
  "objc2",
  "objc2-foundation",
  "serde_json",
@@ -1838,6 +1839,16 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tiny_http",
  "ureq",
+]
+
+[[package]]
+name = "josa-kiwid"
+version = "0.1.0"
+dependencies = [
+ "libloading",
+ "serde",
+ "serde_json",
+ "tiny_http",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod kiwid_launcher;
 #[cfg(target_os = "macos")]
 mod services_macos;
 #[cfg(target_os = "macos")]
@@ -12,6 +13,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::Duration;
 
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, AssetResolver, Manager, WebviewUrl, WebviewWindowBuilder, Wry};
@@ -38,6 +40,7 @@ static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 struct Ctx {
     assets: AssetResolver<Wry>,
     data_dir: PathBuf,
+    kiwid: Arc<kiwid_launcher::KiwidState>,
     pending_query: Mutex<Option<String>>,
     #[cfg(target_os = "macos")]
     app: AppHandle<Wry>,
@@ -69,6 +72,10 @@ impl Read for TeeToFile {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--kiwid") {
+        std::process::exit(josa_kiwid::run(std::env::args().skip(2)));
+    }
+
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
             let query = argv.iter().find_map(|arg| parse_deep_link_query(arg));
@@ -97,9 +104,12 @@ fn main() {
                 .and_then(|urls| urls.iter().find_map(|u| parse_deep_link_query(u.as_str())))
                 .or_else(|| std::env::args().find_map(|a| parse_deep_link_query(&a)));
 
+            let data_dir = app.path().app_data_dir()?;
+            let kiwid = kiwid_launcher::KiwidState::start(data_dir.clone());
             let ctx = Arc::new(Ctx {
                 assets: app.asset_resolver(),
-                data_dir: app.path().app_data_dir()?,
+                data_dir,
+                kiwid,
                 pending_query: Mutex::new(initial_query),
                 #[cfg(target_os = "macos")]
                 app: app.handle().clone(),
@@ -189,6 +199,7 @@ fn handle(mut request: Request, ctx: &Ctx) {
                 .lock()
                 .ok()
                 .and_then(|mut slot| slot.take());
+            let kiwi_url = ctx.kiwid.wait_url(Duration::from_secs(4));
             Ok(json(
                 200,
                 serde_json::json!({
@@ -196,6 +207,7 @@ fn handle(mut request: Request, ctx: &Ctx) {
                     "nativeTts": native_tts_available(),
                     "ttsVoices": native_tts_voices_json(),
                     "translatorCached": is_translator_cached(&ctx.data_dir),
+                    "kiwiUrl": kiwi_url,
                     "pendingQuery": pending,
                 })
                 .to_string(),

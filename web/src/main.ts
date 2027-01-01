@@ -787,6 +787,7 @@ interface DesktopCapabilities {
   nativeTts?: boolean;
   ttsVoices?: { id: string; label: string }[];
   translatorCached?: boolean;
+  kiwiUrl?: string | null;
   pendingQuery?: string;
 }
 
@@ -870,7 +871,14 @@ async function boot() {
       pendingIncomingQuery = caps.pendingQuery;
     }
     translatorCached = Boolean(caps.translatorCached);
-    worker.postMessage({ type: 'init', baseUrl, cache: false });
+    const kiwiUrl = caps.kiwiUrl || undefined;
+    if (kiwiUrl) {
+      // Keep shared josa-kiwid alive while this window stays open; it auto-exits after idle once all apps close.
+      window.setInterval(() => {
+        fetch(`${kiwiUrl}/health`).catch(() => {});
+      }, 10 * 60_000);
+    }
+    worker.postMessage({ type: 'init', baseUrl, cache: false, kiwiUrl });
     renderTranslationBox();
     return;
   }
