@@ -1,6 +1,24 @@
 import { KiwiBuilder, type Kiwi } from 'kiwi-nlp';
 import initSqlJs, { type Database } from 'sql.js';
 import { JsDictSummary, JsRawToken, analyzeTokens } from 'josa-core';
+import {
+  fetchCached,
+  gunzipIfNeeded,
+  withTrailingSlash,
+  type ChunkCb,
+  type InitProgress,
+} from './fetch-cache';
+
+export type { InitProgress } from './fetch-cache';
+export {
+  TRANSLATOR_CACHE,
+  TRANSLATOR_FILES,
+  initTranslator,
+  isTranslatorCached,
+  type Translator,
+  type TranslatorInitOptions,
+  type TranslatorMeta,
+} from './translator';
 
 export const MODEL_CACHE = 'josa-kiwi-v0.26.0';
 export const DB_CACHE = 'josa-krdict-v10';
@@ -24,6 +42,7 @@ export const ASSET_PATHS = {
   db: 'data/krdict.db.gz',
   kiwiWasm: 'wasm/kiwi-wasm.wasm',
   sqlWasm: 'wasm/sql-wasm.wasm',
+  bergamotDir: 'bergamot',
 } as const;
 
 export type Lang = 'en' | 'fr';
@@ -132,12 +151,6 @@ export interface NormalizedWord {
   pos: string;
 }
 
-export interface InitProgress {
-  stage: string;
-  loaded: number;
-  total: number;
-}
-
 export interface InitOptions {
   baseUrl?: string;
   modelBaseUrl?: string;
@@ -177,78 +190,6 @@ export interface Engine {
   loadDetail(entryId: number): EntryDetail | null;
   loadDetails(entryIds: number[]): Map<number, EntryDetail>;
   close(): void;
-}
-
-type ChunkCb = (delta: number, totalDelta: number) => void;
-
-function withTrailingSlash(url: string): string {
-  return url.endsWith('/') ? url : `${url}/`;
-}
-
-function resolveCacheKey(path: string): string {
-  const origin = typeof self !== 'undefined' ? self.location?.origin : undefined;
-  if (origin && origin !== 'null') {
-    return new URL(path, origin).href;
-  }
-  return path;
-}
-
-async function fetchCached(
-  cacheName: string,
-  cachePath: string,
-  fetchUrl: string,
-  useCache: boolean,
-  onChunk?: ChunkCb,
-): Promise<Uint8Array> {
-  const cache =
-    useCache && typeof caches !== 'undefined' ? await caches.open(cacheName) : null;
-  const cacheKey = cache ? resolveCacheKey(cachePath) : '';
-  let resp = cache ? await cache.match(cacheKey) : undefined;
-  if (!resp) {
-    const netResp = await fetch(fetchUrl);
-    if (!netResp.ok) throw new Error(`HTTP ${netResp.status} for ${fetchUrl}`);
-    if (cache) await cache.put(cacheKey, netResp.clone());
-    resp = netResp;
-  }
-
-  if (!onChunk || !resp.body || fetchUrl.startsWith('file:')) {
-    const buf = new Uint8Array(await resp.arrayBuffer());
-    onChunk?.(buf.byteLength, buf.byteLength);
-    return buf;
-  }
-
-  const lenHeader = resp.headers.get('content-length');
-  const expected = lenHeader ? Number(lenHeader) : 0;
-  if (expected > 0) onChunk(0, expected);
-
-  const reader = resp.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let loaded = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-    loaded += value.byteLength;
-    onChunk(value.byteLength, 0);
-  }
-  if (expected === 0) onChunk(0, loaded);
-
-  const out = new Uint8Array(loaded);
-  let offset = 0;
-  for (const c of chunks) {
-    out.set(c, offset);
-    offset += c.byteLength;
-  }
-  return out;
-}
-
-async function gunzipIfNeeded(bytes: Uint8Array): Promise<Uint8Array> {
-  // Some servers (e.g. vite preview) send Content-Encoding: gzip on .gz files,
-  // so fetch() already decompressed them; GitHub Pages serves raw gzip bytes.
-  if (bytes.length < 2 || bytes[0] !== 0x1f || bytes[1] !== 0x8b) return bytes;
-  const ds = new DecompressionStream('gzip');
-  const stream = new Response(bytes as BufferSource).body!.pipeThrough(ds);
-  return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 
 function rowToJsSummary(r: unknown[]): JsDictSummary {

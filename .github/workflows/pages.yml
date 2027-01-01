@@ -56,6 +56,11 @@ jobs:
           curl -fSL "https://github.com/bab2min/Kiwi/releases/download/${KIWI_VERSION}/kiwi_model_${KIWI_VERSION}_base.tgz" \
             | tar -xz --strip-components=3 -C web/public/kiwi_model
 
+      - name: Fetch Bergamot ko-en model
+        run: |
+          command -v zstd >/dev/null || (sudo apt-get update && sudo apt-get install -y zstd)
+          sh scripts/fetch-bergamot.sh web/public/bergamot
+
       - name: Build shared Kotlin/JS core
         run: ./gradlew :core:jsBrowserProductionLibraryDistribution
 

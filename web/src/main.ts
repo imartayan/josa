@@ -1,5 +1,6 @@
 import type { DictSummary, EntryDetail, Lang } from './engine';
 import { createSentenceInspector } from './inspector';
+import { isTranslatorCached } from './translator';
 
 interface HistoryItem {
   text: string;
@@ -10,9 +11,9 @@ interface HistoryItem {
 const HISTORY_KEY = 'josa-history';
 
 const SAMPLES = [
-  '친구한테 김치찌개를 만들어 줬는데 너무 맛있었어요.',
+  '친구한테 저녁을 만들어 줬는데 너무 맛있었어요.',
   '한국어를 열심히 공부하고 있어요.',
-  '주말에 친구를 만났어요. 같이 김치찌개를 먹었는데 정말 맛있었어요. 다음 주에도 또 만나고 싶어요.',
+  '주말에 친구를 만났어요. 같이 저녁을 먹었는데 정말 맛있었어요. 다음 주에도 또 만나고 싶어요.',
 ];
 
 const normKey = (s: string) => s.replace(/\s+/g, '');
@@ -65,8 +66,16 @@ let currentExampleSentence = '';
 let exampleStack: string[] = [];
 let sentences: string[] = [];
 let activeSentenceIdx = 0;
+let activeSentenceText = '';
 let historyItems: HistoryItem[] = loadHistory();
 let historyStarredOnly = false;
+
+let translatorWorker: Worker | null = null;
+let translatorCached = false;
+let translatorReady = false;
+let translatorLoading = false;
+let translateReqId = 0;
+const translationCache = new Map<string, string>();
 
 const pendingDetails = new Map<number, (detail: EntryDetail | null) => void>();
 const pendingHanja = new Map<number, (entries: DictSummary[]) => void>();
@@ -290,11 +299,161 @@ const inspector = createSentenceInspector(mainLayout, {
     inspector: rightPane,
     footer: mainLayout,
   },
+  showPapago: false,
   loadDetail,
   findByHanja,
   lang,
   onExampleClick: (ex) => openExamplePopup(ex, false),
   onTtsError: (msg) => showError(msg),
+});
+
+const translationCard = el('details', 'web-translation-box hidden');
+const translationSummary = el('summary', 'web-translation-summary', 'Sentence translation');
+const translationBody = el('div', 'web-translation-body');
+const translationOutput = el('div', 'web-translation-text hidden');
+const translationNote = el('div', 'web-translation-note hidden', 'Approximate offline translation.');
+const translationStatus = el('div', 'web-translation-status hidden');
+const translationDownloadBtn = el(
+  'button',
+  'btn secondary web-translation-dl',
+  'Download offline translation (~48 MB)',
+);
+translationDownloadBtn.type = 'button';
+const translationFooter = el('div', 'web-translation-footer');
+const papagoLink = el('a', 'web-papago-link', 'Translate sentence in Papago ↗');
+papagoLink.target = '_blank';
+papagoLink.rel = 'noopener';
+const translatorUnloadBtn = el('button', 'web-translation-unload hidden', 'Unload model');
+translatorUnloadBtn.type = 'button';
+translatorUnloadBtn.title = 'Free ~430 MB translator memory (stays cached on disk)';
+translationFooter.append(papagoLink, translatorUnloadBtn);
+translationBody.append(
+  translationOutput,
+  translationNote,
+  translationStatus,
+  translationDownloadBtn,
+  translationFooter,
+);
+translationCard.append(translationSummary, translationBody);
+mainLayout.appendChild(translationCard);
+
+function renderTranslationBox() {
+  if (!activeSentenceText) {
+    translationCard.classList.add('hidden');
+    return;
+  }
+  translationCard.classList.remove('hidden');
+  papagoLink.href = `https://papago.naver.com/?sk=ko&tk=${lang}&st=${encodeURIComponent(activeSentenceText)}`;
+  translatorUnloadBtn.classList.toggle('hidden', !translatorWorker);
+
+  const cachedText = translationCache.get(activeSentenceText);
+  if (cachedText !== undefined) {
+    translationOutput.textContent = cachedText;
+    translationOutput.classList.remove('hidden');
+    translationNote.classList.remove('hidden');
+    translationStatus.classList.add('hidden');
+    translationDownloadBtn.classList.add('hidden');
+    return;
+  }
+
+  translationOutput.classList.add('hidden');
+  translationNote.classList.add('hidden');
+  if (translatorLoading) {
+    translationStatus.classList.remove('hidden');
+    translationDownloadBtn.classList.add('hidden');
+  } else if (translatorReady) {
+    translationStatus.textContent = 'Translating…';
+    translationStatus.classList.remove('hidden');
+    translationDownloadBtn.classList.add('hidden');
+  } else if (translatorCached) {
+    translationStatus.textContent = 'Loading offline translator…';
+    translationStatus.classList.remove('hidden');
+    translationDownloadBtn.classList.add('hidden');
+  } else {
+    translationStatus.classList.add('hidden');
+    translationDownloadBtn.classList.remove('hidden');
+  }
+}
+
+function requestCurrentTranslation() {
+  if (!activeSentenceText || translationCache.has(activeSentenceText)) {
+    renderTranslationBox();
+    return;
+  }
+  if (!translatorReady || !translatorWorker) return;
+  renderTranslationBox();
+  translatorWorker.postMessage({
+    type: 'translate',
+    id: ++translateReqId,
+    text: activeSentenceText,
+  });
+}
+
+function startTranslatorWorker() {
+  if (translatorLoading || translatorReady) return;
+  translatorLoading = true;
+  translationStatus.textContent = translatorCached
+    ? 'Loading offline translator…'
+    : 'Downloading translation model…';
+  renderTranslationBox();
+  const tw = new Worker(new URL('./translator-worker.ts', import.meta.url), { type: 'module' });
+  translatorWorker = tw;
+  tw.onmessage = (ev: MessageEvent) => {
+    if (tw !== translatorWorker) return;
+    const msg = ev.data;
+    if (msg.type === 'progress') {
+      const mbLoaded = (msg.loaded / 1048576).toFixed(1);
+      const mbTotal = msg.total > 0 ? (msg.total / 1048576).toFixed(1) : '?';
+      translationStatus.textContent =
+        msg.total > 0 ? `${msg.stage} (${mbLoaded} / ${mbTotal} MB)` : msg.stage;
+      renderTranslationBox();
+    } else if (msg.type === 'ready') {
+      translatorLoading = false;
+      translatorReady = true;
+      translatorCached = true;
+      if (translationCard.open && activeSentenceText) {
+        requestCurrentTranslation();
+      } else {
+        renderTranslationBox();
+      }
+    } else if (msg.type === 'translated') {
+      translationCache.set(msg.text, msg.translation);
+      renderTranslationBox();
+    } else if (msg.type === 'error') {
+      translatorLoading = false;
+      if (!translatorReady) {
+        tw.terminate();
+        translatorWorker = null;
+      }
+      translationStatus.textContent = `Translation failed: ${msg.message}`;
+      translationStatus.classList.remove('hidden');
+      translationDownloadBtn.classList.toggle('hidden', translatorReady);
+    }
+  };
+  tw.postMessage({ type: 'init', baseUrl });
+}
+
+translationDownloadBtn.onclick = () => startTranslatorWorker();
+
+translatorUnloadBtn.onclick = () => {
+  translatorWorker?.terminate();
+  translatorWorker = null;
+  translatorReady = false;
+  translatorLoading = false;
+  renderTranslationBox();
+};
+
+translationCard.addEventListener('toggle', () => {
+  if (!translationCard.open || !activeSentenceText) return;
+  if (translationCache.has(activeSentenceText)) {
+    renderTranslationBox();
+  } else if (translatorReady) {
+    requestCurrentTranslation();
+  } else if (translatorCached) {
+    startTranslatorWorker();
+  } else {
+    renderTranslationBox();
+  }
 });
 
 const exampleInspector = createSentenceInspector(exampleMount, {
@@ -312,6 +471,9 @@ function requestAnalyze(text: string, shouldRecord = true) {
   if (!trimmed) {
     sentences = [];
     activeSentenceIdx = 0;
+    activeSentenceText = '';
+    translationCard.open = false;
+    renderTranslationBox();
     renderSentences();
     inspector.clear();
     return;
@@ -421,8 +583,11 @@ worker.onmessage = (ev: MessageEvent) => {
       activeSentenceIdx = msg.activeIndex ?? activeSentenceIdx;
     }
     statusEl.textContent = `Analyzed in ${msg.elapsedMs} ms`;
+    activeSentenceText = msg.sentence;
+    translationCard.open = false;
     renderSentences();
     inspector.setSentence(msg.sentence, msg.breakdowns);
+    renderTranslationBox();
   } else if (msg.type === 'detail') {
     const resolve = pendingDetails.get(msg.id);
     if (resolve) {
@@ -524,6 +689,7 @@ langToggle.querySelectorAll('button').forEach((btn) => {
     langToggle.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b === btn));
     inspector.setLang(lang);
     exampleInspector.setLang(lang);
+    renderTranslationBox();
     requestAnalyze(inputEl.value, false);
   });
 });
@@ -607,6 +773,14 @@ exampleDialog.addEventListener('close', () => {
 renderSamples();
 const baseUrl = new URL('./', window.location.href).href;
 worker.postMessage({ type: 'init', baseUrl });
+isTranslatorCached().then((hit) => {
+  translatorCached = hit;
+  if (translationCard.open && hit && !translatorReady && !translatorLoading) {
+    startTranslatorWorker();
+  } else {
+    renderTranslationBox();
+  }
+});
 
 const isDev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;
 if ('serviceWorker' in navigator && !isDev) {

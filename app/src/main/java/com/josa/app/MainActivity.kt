@@ -134,9 +134,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private val SAMPLE_SENTENCES = listOf(
-    "친구한테 김치찌개를 만들어 줬는데 너무 맛있었어요.",
+    "친구한테 저녁을 만들어 줬는데 너무 맛있었어요.",
     "한국어를 열심히 공부하고 있어요.",
-    "주말에 친구를 만났어요. 같이 김치찌개를 먹었는데 정말 맛있었어요. 다음 주에도 또 만나고 싶어요."
+    "주말에 친구를 만났어요. 같이 저녁을 먹었는데 정말 맛있었어요. 다음 주에도 또 만나고 싶어요."
 )
 private val SAMPLE_EN_SENTENCES = listOf(
     "I ate kimchi stew with a friend yesterday.",
@@ -1783,6 +1783,12 @@ private fun TranslationCard(
                         Text(
                             text = translation ?: "…",
                             style = MaterialTheme.typography.bodyMedium
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "Approximate offline translation.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         OutlinedButton(enabled = !downloading, onClick = onDownload) {

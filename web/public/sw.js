@@ -36,8 +36,14 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  // Kiwi model and KRDict DB are already cached by worker.ts with progress tracking.
-  if (url.pathname.includes('/kiwi_model/') || url.pathname.includes('/data/')) return;
+  // Kiwi model, KRDict DB, and optional Bergamot model are cached by workers with progress tracking.
+  if (
+    url.pathname.includes('/kiwi_model/') ||
+    url.pathname.includes('/data/') ||
+    url.pathname.includes('/bergamot/')
+  ) {
+    return;
+  }
 
   event.respondWith(
     fetch(request, request.mode === 'navigate' ? { cache: 'no-cache' } : undefined)
