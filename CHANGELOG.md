@@ -4,6 +4,8 @@ All notable changes to Josa are documented in this file.
 
 ## [Unreleased]
 
+## [1.2.1] - 2027-01-02
+
 ### Added
 - Web & desktop: `한국어 | English` input mode using Mozilla's offline `en -> ko` (`3.1 base-memory`, ~38 MB on demand) Bergamot model, with auto-detection of English input and model unload.
 - Desktop: store preferences (`settings.json`, versioned with backward-compatible defaults) and history (`history.json`) in the OS app-data directory so they survive upgrades and WebKit storage resets, with automatic one-time migration from `localStorage`.
