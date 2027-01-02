@@ -1,4 +1,4 @@
-import { initTranslator, type Translator } from './translator';
+import { initTranslator, type Translator, type TranslatorDirection } from './translator';
 
 let translator: Translator | null = null;
 
@@ -11,6 +11,7 @@ self.onmessage = async (ev: MessageEvent) => {
       if (!translator) {
         translator = await initTranslator({
           baseUrl: msg.baseUrl,
+          direction: (msg.direction as TranslatorDirection | undefined) ?? 'ko-en',
           cache: msg.cache,
           onProgress: (p) => post({ type: 'progress', ...p }),
         });

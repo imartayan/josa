@@ -11,11 +11,14 @@ import {
 
 export type { InitProgress } from './fetch-cache';
 export {
+  ENKO_TRANSLATOR_CACHE,
+  ENKO_TRANSLATOR_FILES,
   TRANSLATOR_CACHE,
   TRANSLATOR_FILES,
   initTranslator,
   isTranslatorCached,
   type Translator,
+  type TranslatorDirection,
   type TranslatorInitOptions,
   type TranslatorMeta,
 } from './translator';

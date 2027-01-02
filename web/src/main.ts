@@ -29,6 +29,11 @@ const mainLayout = $('main-layout');
 const leftPane = $('left-pane');
 const rightPane = $('right-pane');
 const inputEl = $<HTMLTextAreaElement>('sentence-input');
+const inputModeToggle = $('input-mode-toggle');
+const enkoBar = $('enko-bar');
+const enkoDownloadBtn = $<HTMLButtonElement>('enko-download-btn');
+const enkoStatus = $('enko-status');
+const enkoUnloadBtn = $<HTMLButtonElement>('enko-unload-btn');
 const analyzeBtn = $<HTMLButtonElement>('analyze-btn');
 const clearBtn = $<HTMLButtonElement>('clear-btn');
 const examplesMenu = $<HTMLDetailsElement>('examples-menu');
@@ -92,6 +97,22 @@ let translatorReady = false;
 let translatorLoading = false;
 let translateReqId = 0;
 const translationCache = new Map<string, string>();
+
+type InputMode = 'ko' | 'en';
+let inputMode: InputMode = 'ko';
+let enKoWorker: Worker | null = null;
+let enKoCached = false;
+let enKoReady = false;
+let enKoLoading = false;
+let enKoReqId = 0;
+let pendingEnKoText = '';
+let lastTranslatedKo = '';
+const enKoCache = new Map<string, string>();
+
+const HAS_HANGUL_RE = /[\uAC00-\uD7A3\u3131-\u318E\u1100-\u11FF]/;
+const HAS_LATIN_RE = /[A-Za-z]/;
+const KO_PLACEHOLDER = 'Paste or type a Korean sentence… (Ctrl/Cmd + Enter to break down)';
+const EN_PLACEHOLDER = 'Type an English sentence to translate and break down… (Ctrl/Cmd + Enter)';
 
 const pendingDetails = new Map<number, (detail: EntryDetail | null) => void>();
 const pendingHanja = new Map<number, (entries: DictSummary[]) => void>();
@@ -339,7 +360,7 @@ const translationStatus = el('div', 'web-translation-status hidden');
 const translationDownloadBtn = el(
   'button',
   'btn secondary web-translation-dl',
-  'Download offline translation (~48 MB)',
+  'Download offline translation (~37 MB)',
 );
 translationDownloadBtn.type = 'button';
 const translationFooter = el('div', 'web-translation-footer');
@@ -488,23 +509,201 @@ const exampleInspector = createSentenceInspector(exampleMount, {
   onTtsError: (msg) => showError(msg),
 });
 
+function renderEnKoBar() {
+  const showBar =
+    inputMode === 'en' || enKoLoading || Boolean(lastTranslatedKo) || Boolean(enKoWorker);
+  enkoBar.classList.toggle('hidden', !showBar);
+  enkoUnloadBtn.classList.toggle('hidden', !enKoWorker);
+  if (!showBar) return;
+
+  if (enKoLoading) {
+    enkoDownloadBtn.classList.add('hidden');
+    enkoStatus.classList.remove('hidden');
+    return;
+  }
+  if (inputMode === 'en' && !enKoReady && !enKoCached) {
+    enkoDownloadBtn.classList.remove('hidden');
+    if (!enkoStatus.textContent) enkoStatus.classList.add('hidden');
+    return;
+  }
+  enkoDownloadBtn.classList.add('hidden');
+  if (lastTranslatedKo) {
+    enkoStatus.textContent = `Approximate Korean: ${lastTranslatedKo}`;
+    enkoStatus.classList.remove('hidden');
+  } else if (inputMode === 'en') {
+    enkoStatus.textContent = 'Offline EN → KO ready (approximate translation).';
+    enkoStatus.classList.remove('hidden');
+  } else {
+    enkoStatus.classList.add('hidden');
+  }
+}
+
+function setInputMode(mode: InputMode) {
+  if (inputMode === mode) {
+    renderEnKoBar();
+    return;
+  }
+  inputMode = mode;
+  inputModeToggle.querySelectorAll('button').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-mode') === mode);
+  });
+  inputEl.placeholder = mode === 'en' ? EN_PLACEHOLDER : KO_PLACEHOLDER;
+  examplesMenu.classList.toggle('hidden', mode === 'en');
+  if (mode === 'ko') {
+    pendingEnKoText = '';
+    lastTranslatedKo = '';
+  } else {
+    const cur = inputEl.value.trim();
+    if (cur && HAS_HANGUL_RE.test(cur)) inputEl.value = '';
+  }
+  renderEnKoBar();
+}
+
+function sendEnKoTranslate(text: string) {
+  const cached = enKoCache.get(text);
+  if (cached !== undefined) {
+    lastTranslatedKo = cached;
+    renderEnKoBar();
+    requestAnalyzeKorean(cached, true);
+    return;
+  }
+  if (!enKoReady || !enKoWorker) {
+    pendingEnKoText = text;
+    if (enKoCached || enKoLoading) {
+      startEnKoWorker();
+    } else {
+      enkoStatus.textContent = 'Download the offline EN → KO model first.';
+      enkoStatus.classList.remove('hidden');
+      renderEnKoBar();
+    }
+    return;
+  }
+  pendingEnKoText = '';
+  enkoStatus.textContent = 'Translating to Korean…';
+  enkoStatus.classList.remove('hidden');
+  analyzeBtn.disabled = true;
+  enKoWorker.postMessage({ type: 'translate', id: ++enKoReqId, text });
+}
+
+function startEnKoWorker() {
+  if (enKoLoading || enKoReady) return;
+  enKoLoading = true;
+  enkoStatus.textContent = enKoCached
+    ? 'Loading offline EN → KO translator…'
+    : 'Downloading EN → KO model…';
+  renderEnKoBar();
+  const tw = new Worker(new URL('./translator-worker.ts', import.meta.url), { type: 'module' });
+  enKoWorker = tw;
+  tw.onmessage = (ev: MessageEvent) => {
+    if (tw !== enKoWorker) return;
+    const msg = ev.data;
+    if (msg.type === 'progress') {
+      const mbLoaded = (msg.loaded / 1048576).toFixed(1);
+      const mbTotal = msg.total > 0 ? (msg.total / 1048576).toFixed(1) : '?';
+      enkoStatus.textContent =
+        msg.total > 0 ? `${msg.stage} (${mbLoaded} / ${mbTotal} MB)` : msg.stage;
+      renderEnKoBar();
+    } else if (msg.type === 'ready') {
+      enKoLoading = false;
+      enKoReady = true;
+      enKoCached = true;
+      if (pendingEnKoText) {
+        const queued = pendingEnKoText;
+        pendingEnKoText = '';
+        sendEnKoTranslate(queued);
+      } else {
+        renderEnKoBar();
+      }
+    } else if (msg.type === 'translated') {
+      const ko = String(msg.translation ?? '').trim();
+      enKoCache.set(msg.text, ko);
+      lastTranslatedKo = ko;
+      renderEnKoBar();
+      if (ko) {
+        requestAnalyzeKorean(ko, true);
+      } else {
+        analyzeBtn.disabled = !ready;
+      }
+    } else if (msg.type === 'error') {
+      enKoLoading = false;
+      pendingEnKoText = '';
+      analyzeBtn.disabled = !ready;
+      if (!enKoReady) {
+        tw.terminate();
+        enKoWorker = null;
+      }
+      enkoStatus.textContent = `EN → KO failed: ${msg.message}`;
+      enkoStatus.classList.remove('hidden');
+      renderEnKoBar();
+    }
+  };
+  tw.postMessage({ type: 'init', baseUrl, direction: 'en-ko', cache: !desktopMode });
+}
+
+inputModeToggle.querySelectorAll('button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.getAttribute('data-mode') === 'en' ? 'en' : 'ko';
+    setInputMode(mode);
+    inputEl.focus();
+  });
+});
+
+enkoDownloadBtn.onclick = () => {
+  const cur = inputEl.value.trim();
+  if (inputMode === 'en' && cur && HAS_LATIN_RE.test(cur)) {
+    pendingEnKoText = cur;
+  }
+  startEnKoWorker();
+};
+
+enkoUnloadBtn.onclick = () => {
+  enKoWorker?.terminate();
+  enKoWorker = null;
+  enKoReady = false;
+  enKoLoading = false;
+  pendingEnKoText = '';
+  renderEnKoBar();
+};
+
+function requestAnalyzeKorean(trimmed: string, shouldRecord: boolean) {
+  if (!ready) return;
+  if (shouldRecord) recordHistory(trimmed);
+  analyzeBtn.disabled = true;
+  worker.postMessage({ type: 'passage', id: ++reqId, text: trimmed, lang });
+}
+
 function requestAnalyze(text: string, shouldRecord = true) {
   const trimmed = text.trim();
   showError(null);
   if (!trimmed) {
+    lastTranslatedKo = '';
     sentences = [];
     activeSentenceIdx = 0;
     activeSentenceText = '';
     translationCard.open = false;
     renderTranslationBox();
+    renderEnKoBar();
     renderSentences();
     inspector.clear();
     return;
   }
   if (!ready) return;
-  if (shouldRecord) recordHistory(trimmed);
-  analyzeBtn.disabled = true;
-  worker.postMessage({ type: 'passage', id: ++reqId, text: trimmed, lang });
+  const looksEnglish = !HAS_HANGUL_RE.test(trimmed) && HAS_LATIN_RE.test(trimmed);
+  if (inputMode === 'en' && looksEnglish) {
+    sendEnKoTranslate(trimmed);
+    return;
+  }
+  if (inputMode === 'ko' && looksEnglish) {
+    setInputMode('en');
+    sendEnKoTranslate(trimmed);
+    return;
+  }
+  if (inputMode === 'en' && HAS_HANGUL_RE.test(trimmed)) {
+    setInputMode('ko');
+  }
+  lastTranslatedKo = '';
+  renderEnKoBar();
+  requestAnalyzeKorean(trimmed, shouldRecord);
 }
 
 function selectSentence(index: number) {
@@ -826,6 +1025,7 @@ interface DesktopCapabilities {
   nativeTts?: boolean;
   ttsVoices?: { id: string; label: string }[];
   translatorCached?: boolean;
+  enKoTranslatorCached?: boolean;
   kiwiUrl?: string | null;
   settings?: DesktopSettings;
   settingsExists?: boolean;
@@ -1041,6 +1241,7 @@ async function boot() {
       pendingIncomingQuery = caps.pendingQuery;
     }
     translatorCached = Boolean(caps.translatorCached);
+    enKoCached = Boolean(caps.enKoTranslatorCached);
     const kiwiUrl = caps.kiwiUrl || undefined;
     if (kiwiUrl) {
       // Keep shared josa-kiwid alive while this window stays open; it auto-exits after idle once all apps close.
@@ -1050,17 +1251,22 @@ async function boot() {
     }
     worker.postMessage({ type: 'init', baseUrl, cache: false, kiwiUrl });
     renderTranslationBox();
+    renderEnKoBar();
     return;
   }
 
   worker.postMessage({ type: 'init', baseUrl });
-  isTranslatorCached().then((hit) => {
+  isTranslatorCached('ko-en').then((hit) => {
     translatorCached = hit;
     if (translationCard.open && hit && !translatorReady && !translatorLoading) {
       startTranslatorWorker();
     } else {
       renderTranslationBox();
     }
+  });
+  isTranslatorCached('en-ko').then((hit) => {
+    enKoCached = hit;
+    renderEnKoBar();
   });
 
   const isDev = (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV;

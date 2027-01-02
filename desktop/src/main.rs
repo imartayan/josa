@@ -27,13 +27,22 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 const PORT: u16 = 41838;
 const JOSA_ORIGIN: &str = "https://imartayan.github.io/josa/";
 const BANCHAN_IDENTIFIER: &str = "io.github.imartayan.banchan";
-const TRANSLATOR_CACHE: &str = "josa-bergamot-koen-v3.0";
+const TRANSLATOR_CACHE: &str = "josa-bergamot-koen-v3.1";
 const TRANSLATOR_FILES: &[&str] = &[
     "bergamot/bergamot-translator.js",
     "bergamot/bergamot-translator.wasm.gz",
     "bergamot/koen/model.koen.intgemm.alphas.bin.gz",
     "bergamot/koen/lex.50.50.koen.s2t.bin.gz",
     "bergamot/koen/vocab.koen.spm.gz",
+];
+const ENKO_TRANSLATOR_CACHE: &str = "josa-bergamot-enko-v3.1";
+const ENKO_TRANSLATOR_FILES: &[&str] = &[
+    "bergamot/bergamot-translator.js",
+    "bergamot/bergamot-translator.wasm.gz",
+    "bergamot/enko/model.enko.intgemm.alphas.bin.gz",
+    "bergamot/enko/lex.50.50.enko.s2t.bin.gz",
+    "bergamot/enko/srcvocab.enko.spm.gz",
+    "bergamot/enko/trgvocab.enko.spm.gz",
 ];
 const CLIPBOARD_SHORTCUT: &str = "CmdOrCtrl+Shift+J";
 const MAX_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
@@ -222,6 +231,7 @@ fn handle(mut request: Request, ctx: &Ctx) {
                     "nativeTts": native_tts_available(),
                     "ttsVoices": native_tts_voices_json(),
                     "translatorCached": is_translator_cached(&ctx.data_dir),
+                    "enKoTranslatorCached": is_enko_translator_cached(&ctx.data_dir),
                     "kiwiUrl": kiwi_url,
                     "settings": disk_settings,
                     "settingsExists": settings_exists,
@@ -330,6 +340,12 @@ fn is_translator_cached(data_dir: &Path) -> bool {
     TRANSLATOR_FILES
         .iter()
         .all(|rel| find_cached_file(data_dir, TRANSLATOR_CACHE, rel).is_some())
+}
+
+fn is_enko_translator_cached(data_dir: &Path) -> bool {
+    ENKO_TRANSLATOR_FILES
+        .iter()
+        .all(|rel| find_cached_file(data_dir, ENKO_TRANSLATOR_CACHE, rel).is_some())
 }
 
 // Serves Kiwi, KRDict, and optional Bergamot files from disk, sharing Banchan's cache when present.

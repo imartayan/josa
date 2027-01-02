@@ -5,11 +5,13 @@ All notable changes to Josa are documented in this file.
 ## [Unreleased]
 
 ### Added
+- Web & desktop: `한국어 | English` input mode using Mozilla's offline `en -> ko` (`3.1 base-memory`, ~38 MB on demand) Bergamot model, with auto-detection of English input and model unload.
 - Desktop: store preferences (`settings.json`, versioned with backward-compatible defaults) and history (`history.json`) in the OS app-data directory so they survive upgrades and WebKit storage resets, with automatic one-time migration from `localStorage`.
 - Desktop: manual "Check for updates" button and opt-in daily GitHub Releases check (off by default to stay offline) in a dedicated Settings dialog, plus a dismissible topbar update pill.
 - Linux: publish `.rpm` packages alongside `.deb` and `.AppImage`.
 
 ### Changed
+- Web & desktop: upgrade offline `ko -> en` Bergamot model from `3.0 base` to `3.1 base-memory` (~37 MB vs ~48 MB).
 - Web & desktop: refresh the Help dialog copy and keep desktop-only settings separate from Help.
 
 ## [1.2.0] - 2027-01-01

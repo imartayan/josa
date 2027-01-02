@@ -7,7 +7,10 @@ import {
   type InitProgress,
 } from './fetch-cache';
 
-export const TRANSLATOR_CACHE = 'josa-bergamot-koen-v3.0';
+export type TranslatorDirection = 'ko-en' | 'en-ko';
+
+export const TRANSLATOR_CACHE = 'josa-bergamot-koen-v3.1';
+export const ENKO_TRANSLATOR_CACHE = 'josa-bergamot-enko-v3.1';
 
 export const TRANSLATOR_FILES = {
   glue: 'bergamot-translator.js',
@@ -17,9 +20,19 @@ export const TRANSLATOR_FILES = {
   vocab: 'koen/vocab.koen.spm.gz',
 } as const;
 
+export const ENKO_TRANSLATOR_FILES = {
+  glue: 'bergamot-translator.js',
+  wasm: 'bergamot-translator.wasm.gz',
+  model: 'enko/model.enko.intgemm.alphas.bin.gz',
+  lex: 'enko/lex.50.50.enko.s2t.bin.gz',
+  srcVocab: 'enko/srcvocab.enko.spm.gz',
+  trgVocab: 'enko/trgvocab.enko.spm.gz',
+} as const;
+
 export interface TranslatorInitOptions {
   baseUrl?: string;
   bergamotBaseUrl?: string;
+  direction?: TranslatorDirection;
   cache?: boolean;
   onProgress?: (progress: InitProgress) => void;
 }
@@ -27,6 +40,7 @@ export interface TranslatorInitOptions {
 export interface TranslatorMeta {
   loadMs: number;
   modelVersion: string;
+  direction: TranslatorDirection;
 }
 
 export interface Translator {
@@ -37,6 +51,7 @@ export interface Translator {
 }
 
 const HAS_HANGUL = /[\uAC00-\uD7A3\u3131-\u318E\u1100-\u11FF]/;
+const HAS_LATIN = /[A-Za-z]/;
 
 const BERGAMOT_CONFIG: Record<string, string> = {
   'beam-size': '1',
@@ -97,18 +112,64 @@ interface BergamotModule {
   }>;
 }
 
-function translatorCachePath(rel: string): string {
-  return `/__josa_cache__/bergamot/${TRANSLATOR_CACHE}/${rel}`;
+interface DirectionSpec {
+  cacheName: string;
+  cachePrefix: string;
+  from: string;
+  to: string;
+  glue: string;
+  wasm: string;
+  model: string;
+  lex: string;
+  vocabs: readonly string[];
+  hasSourceText: RegExp;
 }
 
-export async function isTranslatorCached(): Promise<boolean> {
+function specFor(direction: TranslatorDirection): DirectionSpec {
+  if (direction === 'en-ko') {
+    return {
+      cacheName: ENKO_TRANSLATOR_CACHE,
+      cachePrefix: 'josa-bergamot-enko-',
+      from: 'en',
+      to: 'ko',
+      glue: ENKO_TRANSLATOR_FILES.glue,
+      wasm: ENKO_TRANSLATOR_FILES.wasm,
+      model: ENKO_TRANSLATOR_FILES.model,
+      lex: ENKO_TRANSLATOR_FILES.lex,
+      vocabs: [ENKO_TRANSLATOR_FILES.srcVocab, ENKO_TRANSLATOR_FILES.trgVocab],
+      hasSourceText: HAS_LATIN,
+    };
+  }
+  return {
+    cacheName: TRANSLATOR_CACHE,
+    cachePrefix: 'josa-bergamot-koen-',
+    from: 'ko',
+    to: 'en',
+    glue: TRANSLATOR_FILES.glue,
+    wasm: TRANSLATOR_FILES.wasm,
+    model: TRANSLATOR_FILES.model,
+    lex: TRANSLATOR_FILES.lex,
+    vocabs: [TRANSLATOR_FILES.vocab],
+    hasSourceText: HAS_HANGUL,
+  };
+}
+
+function translatorCachePath(cacheName: string, rel: string): string {
+  return `/__josa_cache__/bergamot/${cacheName}/${rel}`;
+}
+
+export async function isTranslatorCached(
+  direction: TranslatorDirection = 'ko-en',
+): Promise<boolean> {
   if (typeof caches === 'undefined') return false;
+  const spec = specFor(direction);
+  const allFiles = [spec.glue, spec.wasm, spec.model, spec.lex, ...spec.vocabs];
   try {
-    const has = await caches.has(TRANSLATOR_CACHE);
+    const has = await caches.has(spec.cacheName);
     if (!has) return false;
-    const cache = await caches.open(TRANSLATOR_CACHE);
-    for (const rel of Object.values(TRANSLATOR_FILES)) {
-      const hit = await cache.match(resolveCacheKey(translatorCachePath(rel)));
+    const cache = await caches.open(spec.cacheName);
+    for (const rel of allFiles) {
+      const hit = await cache.match(resolveCacheKey(translatorCachePath(spec.cacheName, rel)));
       if (!hit) return false;
     }
     return true;
@@ -121,6 +182,8 @@ export async function initTranslator(
   options: TranslatorInitOptions = {},
 ): Promise<Translator> {
   const t0 = performance.now();
+  const direction: TranslatorDirection = options.direction ?? 'ko-en';
+  const spec = specFor(direction);
   const baseUrl = withTrailingSlash(
     options.baseUrl ??
       (typeof self !== 'undefined' && self.location?.href
@@ -152,37 +215,37 @@ export async function initTranslator(
 
   if (useCache && typeof caches !== 'undefined') {
     for (const name of await caches.keys()) {
-      if (name.startsWith('josa-bergamot-') && name !== TRANSLATOR_CACHE) {
+      if (name.startsWith(spec.cachePrefix) && name !== spec.cacheName) {
         await caches.delete(name);
       }
     }
   }
 
   const fetchFile = (rel: string) => {
-    const fetchUrl = new URL(`${rel}?v=${TRANSLATOR_CACHE}`, bergamotBase).href;
+    const fetchUrl = new URL(`${rel}?v=${spec.cacheName}`, bergamotBase).href;
     return fetchCached(
-      TRANSLATOR_CACHE,
-      translatorCachePath(rel),
+      spec.cacheName,
+      translatorCachePath(spec.cacheName, rel),
       fetchUrl,
       useCache,
       onChunk,
     );
   };
 
-  const [glueBytes, wasmGz, modelGz, lexGz, vocabGz] = await Promise.all([
-    fetchFile(TRANSLATOR_FILES.glue),
-    fetchFile(TRANSLATOR_FILES.wasm),
-    fetchFile(TRANSLATOR_FILES.model),
-    fetchFile(TRANSLATOR_FILES.lex),
-    fetchFile(TRANSLATOR_FILES.vocab),
+  const [glueBytes, wasmGz, modelGz, lexGz, ...vocabGzs] = await Promise.all([
+    fetchFile(spec.glue),
+    fetchFile(spec.wasm),
+    fetchFile(spec.model),
+    fetchFile(spec.lex),
+    ...spec.vocabs.map(fetchFile),
   ]);
 
   emitProgress('Decompressing translation model…', total, total);
-  const [wasmBinary, modelBytes, lexBytes, vocabBytes] = await Promise.all([
+  const [wasmBinary, modelBytes, lexBytes, ...vocabBytesList] = await Promise.all([
     gunzipIfNeeded(wasmGz),
     gunzipIfNeeded(modelGz),
     gunzipIfNeeded(lexGz),
-    gunzipIfNeeded(vocabGz),
+    ...vocabGzs.map(gunzipIfNeeded),
   ]);
 
   emitProgress('Initializing translator…', total, total);
@@ -210,9 +273,9 @@ export async function initTranslator(
   };
   const mModel = toAligned(modelBytes, 256);
   const mLex = toAligned(lexBytes, 64);
-  const mVocab = toAligned(vocabBytes, 64);
+  const mVocabs = vocabBytesList.map((b) => toAligned(b, 64));
   const vocabs = new bergamot.AlignedMemoryList();
-  vocabs.push_back(mVocab);
+  for (const mv of mVocabs) vocabs.push_back(mv);
 
   // Marian expects YAML config indented by 12 spaces.
   const indent = '            ';
@@ -221,8 +284,8 @@ export async function initTranslator(
     .join('')}${indent}`;
 
   let model: BergamotHandle | null = new bergamot.TranslationModel(
-    'ko',
-    'en',
+    spec.from,
+    spec.to,
     yaml,
     mModel,
     mLex,
@@ -241,7 +304,8 @@ export async function initTranslator(
 
   const meta: TranslatorMeta = {
     loadMs: Math.round(performance.now() - t0),
-    modelVersion: TRANSLATOR_CACHE,
+    modelVersion: spec.cacheName,
+    direction,
   };
 
   function translateBatch(texts: string[]): string[] {
@@ -254,7 +318,7 @@ export async function initTranslator(
     let responses: BergamotVector<BergamotResponse> | null = null;
     try {
       for (let i = 0; i < texts.length; i++) {
-        if (HAS_HANGUL.test(texts[i])) {
+        if (spec.hasSourceText.test(texts[i])) {
           indices.push(i);
           msgs.push_back(texts[i]);
           opts.push_back({ qualityScores: false, alignment: false, html: false });
@@ -289,7 +353,7 @@ export async function initTranslator(
     try {
       mModel.delete();
       mLex.delete();
-      mVocab.delete();
+      for (const mv of mVocabs) mv.delete();
       vocabs.delete();
     } catch {
       // Ignore already-deleted handles.
