@@ -6,7 +6,11 @@ All notable changes to Josa are documented in this file.
 
 ### Added
 - Desktop: store preferences (`settings.json`, versioned with backward-compatible defaults) and history (`history.json`) in the OS app-data directory so they survive upgrades and WebKit storage resets, with automatic one-time migration from `localStorage`.
-- Desktop: manual "Check for updates" button and opt-in daily GitHub Releases check (off by default to stay offline) in the Settings dialog, plus a dismissible topbar update pill.
+- Desktop: manual "Check for updates" button and opt-in daily GitHub Releases check (off by default to stay offline) in a dedicated Settings dialog, plus a dismissible topbar update pill.
+- Linux: publish `.rpm` packages alongside `.deb` and `.AppImage`.
+
+### Changed
+- Web & desktop: refresh the Help dialog copy and keep desktop-only settings separate from Help.
 
 ## [1.2.0] - 2027-01-01
 

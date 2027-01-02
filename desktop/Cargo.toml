@@ -1,6 +1,6 @@
 [package]
 name = "josa"
-version = "1.2.0"
+version = "1.2.1"
 description = "Offline Korean sentence breakdown"
 license = "MIT"
 edition = "2024"
