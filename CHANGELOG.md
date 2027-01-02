@@ -11,7 +11,6 @@ All notable changes to Josa are documented in this file.
 - Linux: publish `.rpm` packages alongside `.deb` and `.AppImage`.
 
 ### Changed
-- Web & desktop: upgrade offline `ko -> en` Bergamot model from `3.0 base` to `3.1 base-memory` (~37 MB vs ~48 MB).
 - Web & desktop: refresh the Help dialog copy and keep desktop-only settings separate from Help.
 
 ## [1.2.0] - 2027-01-01

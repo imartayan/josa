@@ -360,7 +360,7 @@ const translationStatus = el('div', 'web-translation-status hidden');
 const translationDownloadBtn = el(
   'button',
   'btn secondary web-translation-dl',
-  'Download offline translation (~37 MB)',
+  'Download offline translation (~48 MB)',
 );
 translationDownloadBtn.type = 'button';
 const translationFooter = el('div', 'web-translation-footer');

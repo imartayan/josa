@@ -9,7 +9,7 @@ import {
 
 export type TranslatorDirection = 'ko-en' | 'en-ko';
 
-export const TRANSLATOR_CACHE = 'josa-bergamot-koen-v3.1';
+export const TRANSLATOR_CACHE = 'josa-bergamot-koen-v3.0';
 export const ENKO_TRANSLATOR_CACHE = 'josa-bergamot-enko-v3.1';
 
 export const TRANSLATOR_FILES = {

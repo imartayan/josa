@@ -27,7 +27,7 @@ use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 const PORT: u16 = 41838;
 const JOSA_ORIGIN: &str = "https://imartayan.github.io/josa/";
 const BANCHAN_IDENTIFIER: &str = "io.github.imartayan.banchan";
-const TRANSLATOR_CACHE: &str = "josa-bergamot-koen-v3.1";
+const TRANSLATOR_CACHE: &str = "josa-bergamot-koen-v3.0";
 const TRANSLATOR_FILES: &[&str] = &[
     "bergamot/bergamot-translator.js",
     "bergamot/bergamot-translator.wasm.gz",
