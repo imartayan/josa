@@ -19,11 +19,16 @@
         <span id="status" class="status">Loading…</span>
       </div>
       <div class="topbar-actions">
+        <span id="update-pill" class="update-pill hidden">
+          <a id="update-pill-link" href="https://github.com/imartayan/josa/releases" target="_blank" rel="noopener"></a>
+          <button id="update-pill-dismiss" class="update-pill-dismiss" type="button" title="Dismiss this version">✕</button>
+        </span>
         <div id="lang-toggle" class="lang-toggle hidden">
           <button data-lang="en" class="chip active">EN</button>
           <button data-lang="fr" class="chip">FR</button>
         </div>
         <button id="history-btn" class="chip" type="button">History</button>
+        <button id="settings-btn" class="chip hidden" type="button" title="Settings">Settings</button>
         <button id="help-btn" class="chip" type="button" title="Help">?</button>
       </div>
     </header>
@@ -76,6 +81,43 @@
       <input id="history-import-input" type="file" accept=".json,application/json" class="hidden" />
     </dialog>
 
+    <dialog id="settings-dialog" class="help-dialog">
+      <div class="help-head">
+        <h2>Settings</h2>
+        <button id="settings-close-btn" class="close-btn" type="button" aria-label="Close" title="Close">✕</button>
+      </div>
+      <div class="help-body">
+        <div class="help-section">
+          <h3>Updates</h3>
+          <div class="update-row">
+            <span id="update-current-version" class="help-note"></span>
+            <button id="update-check-btn" class="chip" type="button">Check for updates</button>
+          </div>
+          <p id="update-status" class="help-note hidden"></p>
+          <label class="update-optin">
+            <input id="update-auto-check" type="checkbox" />
+            <span>Check GitHub Releases on startup (opt-in; offline by default)</span>
+          </label>
+        </div>
+
+        <div id="voice-picker-section" class="help-section hidden">
+          <h3>Audio (TTS)</h3>
+          <div class="voice-picker-row">
+            <label for="voice-select">Korean voice:</label>
+            <select id="voice-select" class="voice-select"></select>
+            <button id="voice-test-btn" class="chip" type="button">Test</button>
+          </div>
+        </div>
+
+        <div class="help-section">
+          <h3>Storage</h3>
+          <p class="help-note">
+            Settings and history are stored locally in your app data directory and survive updates.
+          </p>
+        </div>
+      </div>
+    </dialog>
+
     <dialog id="help-dialog" class="help-dialog">
       <div class="help-head">
         <h2>Help</h2>
@@ -83,29 +125,24 @@
       </div>
       <div class="help-body">
         <div class="help-section">
-          <h3>Offline &amp; install</h3>
+          <h3>Shortcuts</h3>
           <p>
-            <strong>Android app:</strong> download the offline APK from
-            <a href="https://github.com/imartayan/josa/releases" target="_blank" rel="noopener">GitHub Releases</a>
-            (adds share-menu breakdown, voice input, and optional offline translation).
+            <kbd>Ctrl/Cmd</kbd>+<kbd>Enter</kbd> break down ·
+            <kbd>↑</kbd> <kbd>↓</kbd> sentences ·
+            <kbd>←</kbd> <kbd>→</kbd> words ·
+            <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> / <kbd>Enter</kbd> entries ·
+            <kbd>Esc</kbd> close
           </p>
-          <p>
-            <strong>Web app (PWA):</strong> install this page to use it offline with persistent cache and history
-            (<a href="https://support.google.com/chrome/answer/9658361" target="_blank" rel="noopener">Chrome</a>
-            · <a href="https://support.mozilla.org/en-US/kb/add-website-shortcut-home-screen-android" target="_blank" rel="noopener">Firefox</a>).
-          </p>
-          <p class="help-note">
-            After the first load, everything runs locally in your browser without network access.
+          <p class="help-note desktop-only hidden">
+            Global: <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd> breaks down clipboard text.
+            On macOS, right-click selected text → <strong>Services → Break down in Josa</strong>
+            (bind a custom shortcut in System Settings → Keyboard → Keyboard Shortcuts → Services → Text).
+            Also opens <code>josa://?q=...</code> deep links.
           </p>
         </div>
 
         <div class="help-section">
           <h3>Audio (TTS)</h3>
-          <div id="voice-picker-row" class="voice-picker-row hidden">
-            <label for="voice-select">Korean voice:</label>
-            <select id="voice-select" class="voice-select"></select>
-            <button id="voice-test-btn" class="chip" type="button">Test</button>
-          </div>
           <p>
             Pronunciation uses your system's offline Korean voice. If it sounds robotic or missing,
             install a Korean voice in your OS settings:
@@ -116,19 +153,24 @@
             · <a href="https://support.apple.com/guide/mac-help/change-the-voice-your-mac-uses-to-speak-text-mchlp2290/mac" target="_blank" rel="noopener">macOS</a>
             · <a href="https://support.microsoft.com/en-us/education/learning-accelerators/download-languages-and-voices-for-immersive-reader-read-mode-and-read-aloud" target="_blank" rel="noopener">Windows</a>
           </p>
-          <p class="help-note">
+          <p class="help-note web-only">
             Web audio is disabled on Firefox for macOS due to a Firefox audio bug. Use Chrome or Safari for TTS on macOS.
           </p>
         </div>
 
         <div class="help-section">
-          <h3>Shortcuts</h3>
+          <h3>Offline &amp; apps</h3>
           <p>
-            <kbd>Ctrl/Cmd</kbd>+<kbd>Enter</kbd> break down ·
-            <kbd>↑</kbd> <kbd>↓</kbd> sentences ·
-            <kbd>←</kbd> <kbd>→</kbd> words ·
-            <kbd>Shift</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd> / <kbd>Enter</kbd> entries ·
-            <kbd>Esc</kbd> close
+            <strong>Desktop &amp; Android apps:</strong> download offline installers (macOS, Linux, Windows, and Android full/FOSS APKs) from
+            <a href="https://github.com/imartayan/josa/releases" target="_blank" rel="noopener">GitHub Releases</a>.
+          </p>
+          <p class="web-only">
+            <strong>Web app (PWA):</strong> install this page to use it offline with persistent cache and history
+            (<a href="https://support.google.com/chrome/answer/9658361" target="_blank" rel="noopener">Chrome</a>
+            · <a href="https://support.mozilla.org/en-US/kb/add-website-shortcut-home-screen-android" target="_blank" rel="noopener">Firefox</a>).
+          </p>
+          <p class="help-note">
+            After the first load, everything runs locally without network access.
           </p>
         </div>
 
@@ -137,7 +179,7 @@
           <p>
             Powered by <a href="https://github.com/bab2min/Kiwi" target="_blank" rel="noopener">Kiwi</a>
             and <a href="https://krdict.korean.go.kr" target="_blank" rel="noopener">KRDict</a>.
-            History stays in this browser and exports/imports as JSON compatible with the Android app.
+            History exports/imports as JSON compatible across desktop, Android, and web.
           </p>
           <p class="help-note">
             Source code: <a href="https://github.com/imartayan/josa" target="_blank" rel="noopener">github.com/imartayan/josa</a>

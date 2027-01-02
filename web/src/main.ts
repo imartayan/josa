@@ -47,10 +47,20 @@ const historyCloseBtn = $<HTMLButtonElement>('history-close-btn');
 const historyStatus = $('history-status');
 const historyList = $('history-list');
 const historyImportInput = $<HTMLInputElement>('history-import-input');
+const settingsBtn = $<HTMLButtonElement>('settings-btn');
+const settingsDialog = $<HTMLDialogElement>('settings-dialog');
+const settingsCloseBtn = $<HTMLButtonElement>('settings-close-btn');
 const helpBtn = $<HTMLButtonElement>('help-btn');
 const helpDialog = $<HTMLDialogElement>('help-dialog');
 const helpCloseBtn = $<HTMLButtonElement>('help-close-btn');
-const voicePickerRow = $('voice-picker-row');
+const updatePill = $('update-pill');
+const updatePillLink = $<HTMLAnchorElement>('update-pill-link');
+const updatePillDismiss = $<HTMLButtonElement>('update-pill-dismiss');
+const updateCurrentVersion = $('update-current-version');
+const updateCheckBtn = $<HTMLButtonElement>('update-check-btn');
+const updateStatus = $('update-status');
+const updateAutoCheck = $<HTMLInputElement>('update-auto-check');
+const voicePickerSection = $('voice-picker-section');
 const voiceSelect = $<HTMLSelectElement>('voice-select');
 const voiceTestBtn = $<HTMLButtonElement>('voice-test-btn');
 const exampleDialog = $<HTMLDialogElement>('example-dialog');
@@ -164,6 +174,13 @@ function saveHistory(items: HistoryItem[]) {
     localStorage.setItem(HISTORY_KEY, JSON.stringify(items));
   } catch {
     // Ignore storage quota errors.
+  }
+  if (desktopMode) {
+    fetch('/api/history', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(items),
+    }).catch(() => {});
   }
 }
 
@@ -650,7 +667,14 @@ document.addEventListener('click', (e) => {
 
 // Arrow keys step through words, sentences, and entries when not focused in the textarea.
 document.addEventListener('keydown', (e) => {
-  if (document.activeElement === inputEl || historyDialog.open || helpDialog.open) return;
+  if (
+    document.activeElement === inputEl ||
+    historyDialog.open ||
+    settingsDialog.open ||
+    helpDialog.open
+  ) {
+    return;
+  }
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (exampleDialog.open) {
     if (e.key === 'ArrowRight' && !e.shiftKey) {
@@ -752,6 +776,12 @@ historyClearBtn.onclick = () => {
   renderHistory();
 };
 
+settingsBtn.onclick = () => settingsDialog.showModal();
+settingsCloseBtn.onclick = () => settingsDialog.close();
+settingsDialog.addEventListener('click', (e) => {
+  if (e.target === settingsDialog) settingsDialog.close();
+});
+
 helpBtn.onclick = () => helpDialog.showModal();
 helpCloseBtn.onclick = () => helpDialog.close();
 helpDialog.addEventListener('click', (e) => {
@@ -782,23 +812,62 @@ exampleDialog.addEventListener('close', () => {
   exampleInspector.clear();
 });
 
+interface DesktopSettings {
+  schemaVersion: number;
+  voiceId: string;
+  checkUpdatesOnStartup: boolean;
+  lastUpdateCheckMs: number;
+  skippedVersion: string;
+}
+
 interface DesktopCapabilities {
   desktop?: boolean;
+  appVersion?: string;
   nativeTts?: boolean;
   ttsVoices?: { id: string; label: string }[];
   translatorCached?: boolean;
   kiwiUrl?: string | null;
+  settings?: DesktopSettings;
+  settingsExists?: boolean;
+  history?: unknown[];
+  historyExists?: boolean;
   pendingQuery?: string;
+}
+
+interface UpdateCheckResponse {
+  currentVersion: string;
+  latestVersion?: string | null;
+  updateAvailable: boolean;
+  releaseUrl?: string | null;
+  checked: boolean;
+  error?: string;
 }
 
 const VOICE_KEY = 'josa-tts-voice';
 
-function setupNativeTts(voices: { id: string; label: string }[]) {
-  let saved = '';
-  try {
-    saved = localStorage.getItem(VOICE_KEY) || '';
-  } catch {
-    // Ignore storage errors.
+function patchDesktopSettings(patch: Partial<DesktopSettings>) {
+  fetch('/api/settings', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  }).catch(() => {});
+}
+
+function setupNativeTts(
+  voices: { id: string; label: string }[],
+  savedVoiceId?: string,
+  settingsExists?: boolean,
+) {
+  let saved = savedVoiceId || '';
+  if (!saved) {
+    try {
+      saved = localStorage.getItem(VOICE_KEY) || '';
+    } catch {
+      // Ignore storage errors.
+    }
+    if (saved && !settingsExists) {
+      patchDesktopSettings({ voiceId: saved });
+    }
   }
   selectedVoiceId = voices.some((v) => v.id === saved) ? saved : (voices[0]?.id ?? '');
   setCustomSpeaker((text, slow) => {
@@ -825,11 +894,97 @@ function setupNativeTts(voices: { id: string; label: string }[]) {
       } catch {
         // Ignore storage errors.
       }
+      if (desktopMode) patchDesktopSettings({ voiceId: selectedVoiceId });
     };
     voiceTestBtn.onclick = () => {
       speakKorean('안녕하세요. 한국어 발음 테스트입니다.', false);
     };
-    voicePickerRow.classList.remove('hidden');
+    voicePickerSection.classList.remove('hidden');
+  }
+}
+
+function setupDesktopUpdates(caps: DesktopCapabilities) {
+  const settings = caps.settings;
+  let skippedVersion = settings?.skippedVersion || '';
+  let latestBannerVersion = '';
+
+  updateCurrentVersion.textContent = caps.appVersion ? `Installed: v${caps.appVersion}` : '';
+  updateAutoCheck.checked = Boolean(settings?.checkUpdatesOnStartup);
+
+  updateAutoCheck.onchange = () => {
+    patchDesktopSettings({ checkUpdatesOnStartup: updateAutoCheck.checked });
+  };
+
+  updatePillDismiss.onclick = () => {
+    if (latestBannerVersion) {
+      skippedVersion = latestBannerVersion;
+      patchDesktopSettings({ skippedVersion });
+    }
+    updatePill.classList.add('hidden');
+  };
+
+  const renderUpdateStatus = (res: UpdateCheckResponse, manual: boolean) => {
+    if (res.error) {
+      if (manual) {
+        updateStatus.textContent = res.error;
+        updateStatus.classList.remove('hidden');
+      }
+      return;
+    }
+    if (res.updateAvailable && res.latestVersion && res.releaseUrl) {
+      latestBannerVersion = res.latestVersion;
+      updateStatus.replaceChildren(
+        document.createTextNode(`Josa v${res.latestVersion} is available — `),
+      );
+      const link = el('a', '', 'View release ↗');
+      link.href = res.releaseUrl;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      updateStatus.appendChild(link);
+      updateStatus.classList.remove('hidden');
+
+      if (manual || res.latestVersion !== skippedVersion) {
+        updatePillLink.textContent = `Update v${res.latestVersion} ↗`;
+        updatePillLink.href = res.releaseUrl;
+        updatePill.classList.remove('hidden');
+      }
+    } else if (manual && res.checked) {
+      updateStatus.textContent = `Up to date (v${res.currentVersion}).`;
+      updateStatus.classList.remove('hidden');
+    }
+  };
+
+  const runCheck = async (force: boolean) => {
+    if (force) {
+      updateCheckBtn.disabled = true;
+      updateStatus.textContent = 'Checking GitHub Releases…';
+      updateStatus.classList.remove('hidden');
+    }
+    try {
+      const resp = await fetch('/api/update-check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ force }),
+      });
+      const data = (await resp.json()) as UpdateCheckResponse;
+      renderUpdateStatus(data, force);
+    } catch (err) {
+      if (force) {
+        updateStatus.textContent =
+          err instanceof Error ? err.message : 'Update check failed.';
+        updateStatus.classList.remove('hidden');
+      }
+    } finally {
+      if (force) updateCheckBtn.disabled = false;
+    }
+  };
+
+  updateCheckBtn.onclick = () => {
+    void runCheck(true);
+  };
+
+  if (settings?.checkUpdatesOnStartup) {
+    void runCheck(false);
   }
 }
 
@@ -839,6 +994,7 @@ function setupNativeTts(voices: { id: string; label: string }[]) {
   const clean = text.trim();
   if (!clean) return;
   if (historyDialog.open) historyDialog.close();
+  if (settingsDialog.open) settingsDialog.close();
   if (helpDialog.open) helpDialog.close();
   if (exampleDialog.open) exampleDialog.close();
   inputEl.value = clean;
@@ -865,7 +1021,21 @@ async function boot() {
 
   if (caps?.desktop) {
     desktopMode = true;
-    if (caps.nativeTts) setupNativeTts(caps.ttsVoices ?? []);
+    settingsBtn.classList.remove('hidden');
+    document.querySelectorAll('.web-only').forEach((n) => n.classList.add('hidden'));
+    document.querySelectorAll('.desktop-only').forEach((n) => n.classList.remove('hidden'));
+    if (caps.historyExists && Array.isArray(caps.history)) {
+      const fromDisk = parseHistoryJson(JSON.stringify(caps.history));
+      const merged = mergeHistoryLists(fromDisk, historyItems);
+      historyItems = merged;
+      if (merged.length !== fromDisk.length) saveHistory(merged);
+    } else if (historyItems.length > 0) {
+      saveHistory(historyItems);
+    }
+    if (caps.nativeTts) {
+      setupNativeTts(caps.ttsVoices ?? [], caps.settings?.voiceId, caps.settingsExists);
+    }
+    setupDesktopUpdates(caps);
     if (caps.pendingQuery && !initialQuery) {
       inputEl.value = caps.pendingQuery;
       pendingIncomingQuery = caps.pendingQuery;

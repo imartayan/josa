@@ -3,8 +3,10 @@
 mod kiwid_launcher;
 #[cfg(target_os = "macos")]
 mod services_macos;
+mod settings;
 #[cfg(target_os = "macos")]
 mod tts_macos;
+mod updater;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -34,13 +36,16 @@ const TRANSLATOR_FILES: &[&str] = &[
     "bergamot/koen/vocab.koen.spm.gz",
 ];
 const CLIPBOARD_SHORTCUT: &str = "CmdOrCtrl+Shift+J";
+const MAX_JSON_BODY_BYTES: usize = 4 * 1024 * 1024;
 
 static DOWNLOAD_SEQ: AtomicU64 = AtomicU64::new(0);
 
 struct Ctx {
     assets: AssetResolver<Wry>,
     data_dir: PathBuf,
+    app_version: String,
     kiwid: Arc<kiwid_launcher::KiwidState>,
+    settings: Mutex<settings::Settings>,
     pending_query: Mutex<Option<String>>,
     #[cfg(target_os = "macos")]
     app: AppHandle<Wry>,
@@ -105,11 +110,15 @@ fn main() {
                 .or_else(|| std::env::args().find_map(|a| parse_deep_link_query(&a)));
 
             let data_dir = app.path().app_data_dir()?;
+            let app_version = app.package_info().version.to_string();
+            let (initial_settings, _) = settings::load_settings(&data_dir);
             let kiwid = kiwid_launcher::KiwidState::start(data_dir.clone());
             let ctx = Arc::new(Ctx {
                 assets: app.asset_resolver(),
                 data_dir,
+                app_version,
                 kiwid,
+                settings: Mutex::new(initial_settings),
                 pending_query: Mutex::new(initial_query),
                 #[cfg(target_os = "macos")]
                 app: app.handle().clone(),
@@ -200,18 +209,51 @@ fn handle(mut request: Request, ctx: &Ctx) {
                 .ok()
                 .and_then(|mut slot| slot.take());
             let kiwi_url = ctx.kiwid.wait_url(Duration::from_secs(4));
+            let (disk_settings, settings_exists) = settings::load_settings(&ctx.data_dir);
+            if let Ok(mut slot) = ctx.settings.lock() {
+                *slot = disk_settings.clone();
+            }
+            let (history, history_exists) = settings::load_history(&ctx.data_dir);
             Ok(json(
                 200,
                 serde_json::json!({
                     "desktop": true,
+                    "appVersion": ctx.app_version,
                     "nativeTts": native_tts_available(),
                     "ttsVoices": native_tts_voices_json(),
                     "translatorCached": is_translator_cached(&ctx.data_dir),
                     "kiwiUrl": kiwi_url,
+                    "settings": disk_settings,
+                    "settingsExists": settings_exists,
+                    "history": history,
+                    "historyExists": history_exists,
                     "pendingQuery": pending,
                 })
                 .to_string(),
             ))
+        }
+        "/api/settings" if *request.method() == Method::Get => {
+            let current = ctx
+                .settings
+                .lock()
+                .map(|s| s.clone())
+                .unwrap_or_else(|_| settings::load_settings(&ctx.data_dir).0);
+            Ok(json(
+                200,
+                serde_json::to_string(&current).unwrap_or_else(|_| "{}".into()),
+            ))
+        }
+        "/api/settings" if *request.method() == Method::Put => update_settings(&mut request, ctx),
+        "/api/history" if *request.method() == Method::Get => {
+            let (items, exists) = settings::load_history(&ctx.data_dir);
+            Ok(json(
+                200,
+                serde_json::json!({ "exists": exists, "items": items }).to_string(),
+            ))
+        }
+        "/api/history" if *request.method() == Method::Put => write_history(&mut request, ctx),
+        "/api/update-check" if *request.method() == Method::Post => {
+            handle_update_check(&mut request, ctx)
         }
         "/api/tts" if *request.method() == Method::Post => speak_native(&mut request, ctx),
         "/api/tts" if *request.method() == Method::Delete => {
@@ -475,6 +517,85 @@ fn json(status: u16, body: String) -> Reply {
         "application/json; charset=utf-8".into(),
         body.into_bytes(),
     )
+}
+
+fn read_json_body(request: &mut Request) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    let n = request
+        .as_reader()
+        .take((MAX_JSON_BODY_BYTES + 1) as u64)
+        .read_to_end(&mut body)
+        .map_err(|e| e.to_string())?;
+    if n > MAX_JSON_BODY_BYTES {
+        return Err("request body too large".into());
+    }
+    Ok(body)
+}
+
+fn update_settings(request: &mut Request, ctx: &Ctx) -> Result<Reply, String> {
+    let body = read_json_body(request)?;
+    let patch: settings::SettingsPatch =
+        serde_json::from_slice(&body).map_err(|e| format!("invalid settings JSON: {e}"))?;
+    let updated = {
+        let mut guard = ctx
+            .settings
+            .lock()
+            .map_err(|_| "settings lock poisoned".to_owned())?;
+        guard.apply_patch(patch);
+        settings::save_settings(&ctx.data_dir, &guard)?;
+        guard.clone()
+    };
+    let out = serde_json::to_string(&updated).map_err(|e| e.to_string())?;
+    Ok(json(200, out))
+}
+
+fn write_history(request: &mut Request, ctx: &Ctx) -> Result<Reply, String> {
+    let body = read_json_body(request)?;
+    let items: Vec<serde_json::Value> =
+        serde_json::from_slice(&body).map_err(|e| format!("invalid history JSON: {e}"))?;
+    settings::save_history(&ctx.data_dir, &items)?;
+    Ok(json(200, "{}".into()))
+}
+
+fn handle_update_check(request: &mut Request, ctx: &Ctx) -> Result<Reply, String> {
+    let body = read_json_body(request)?;
+    let force = if body.is_empty() {
+        false
+    } else {
+        serde_json::from_slice::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v.get("force").and_then(serde_json::Value::as_bool))
+            .unwrap_or(false)
+    };
+    let now = updater::now_ms();
+    if !force {
+        let allowed = ctx.settings.lock().ok().is_some_and(|s| {
+            s.check_updates_on_startup && updater::should_auto_check(s.last_update_check_ms, now)
+        });
+        if !allowed {
+            let skipped = updater::UpdateCheckResult {
+                current_version: ctx.app_version.clone(),
+                latest_version: None,
+                update_available: false,
+                release_url: None,
+                checked: false,
+            };
+            return Ok(json(
+                200,
+                serde_json::to_string(&skipped).map_err(|e| e.to_string())?,
+            ));
+        }
+    }
+
+    let result = updater::check_latest(&ctx.app_version)?;
+    if let Ok(mut guard) = ctx.settings.lock() {
+        guard.last_update_check_ms = now;
+        let _ = settings::save_settings(&ctx.data_dir, &guard);
+    }
+    Ok(json(
+        200,
+        serde_json::to_string(&result).map_err(|e| e.to_string())?,
+    ))
 }
 
 fn open_in_browser(url: &str) {
